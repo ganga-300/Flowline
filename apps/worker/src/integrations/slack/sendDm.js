@@ -1,11 +1,8 @@
 const prisma = require("../../prismaClient");
 const { fetchWithTimeout } = require("../../fetchWithTimeout");
 const { resolveTemplate } = require("../../conditions");
-const TokenBucket = require("../../rateLimiter");
 const { describeSlackError, slackApiError } = require("./errors");
-
-// Slack rate limiter: 5 messages burst capacity, 1 msg/sec refill rate
-const slackBucket = new TokenBucket(5, 1);
+const { slackMessages, retryAfterMs } = require("../../keyedRateLimiter");
 
 /**
  * Slack -> Send Direct Message (DM) Executor
@@ -36,8 +33,8 @@ async function executeSlackSendDm(step, context) {
     throw new Error("Slack step is missing connected account or OAuth token");
   }
 
-  // Apply rate limiter
-  await slackBucket.consume();
+  // About one message per second per recipient (see keyedRateLimiter.js).
+  await slackMessages.take(`slack:${connectionId || "token"}:dm:${userId}`);
 
   let targetChannelId = userId;
 
@@ -86,7 +83,7 @@ async function executeSlackSendDm(step, context) {
 
   const data = await res.json();
   if (!data.ok) {
-    throw slackApiError(data.error);
+    throw Object.assign(slackApiError(data.error), { retryAfterMs: retryAfterMs(res) });
   }
 
   return {

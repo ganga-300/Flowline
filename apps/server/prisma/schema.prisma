@@ -104,6 +104,8 @@ model Zap {
   alerts      Alert[]
   userId String
   user   User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId]) // the dashboard lists a user's Flows
 }
 
 
@@ -130,6 +132,8 @@ model Trigger {
   lastPollHash        String?
 
   createdAt           DateTime    @default(now())
+
+  @@index([connectionId]) // Flows using an account (Apps page, disconnect)
 }
 
 
@@ -164,6 +168,7 @@ model Step {
 
   @@index([zapId])
   @@index([parentStepId])
+  @@index([connectionId])
 }
 
 

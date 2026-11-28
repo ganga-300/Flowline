@@ -623,66 +623,114 @@ function slackTsFromMs(ms) {
 }
 
 /**
- * Fetches all active POLLING triggers, checks GitHub, Gmail or Slack for new items and
- * queues a ZapRun per new item. Any other polling trigger (e.g. a legacy generic URL
- * poller, which the API no longer accepts) is skipped: nothing is fetched or run.
+ * One polling cycle: checks every enabled polling trigger (GitHub, Gmail, Slack) for new items
+ * and queues a run per new item. Any other polling trigger (e.g. a legacy generic URL poller,
+ * which the API no longer accepts) is skipped: nothing is fetched or run.
+ *
+ * Built to scale (see docs/29-scaling-fixes.md):
+ *  - Triggers are checked `concurrency` at a time (POLL_CONCURRENCY, default 25). A check is
+ *    mostly waiting on an app's API, so one at a time capped a process at ~3 checks/s.
+ *  - Triggers are loaded `pageSize` at a time, so memory doesn't grow with the user count.
+ *  - `claim(triggerId)` must succeed before a trigger is checked. With Redis (createPollClaim)
+ *    each trigger is claimed by one process per cycle, so several worker processes share the
+ *    work instead of all checking everything.
  */
-// Progress is logged every PROGRESS_EVERY triggers, so a slow cycle (many triggers) shows
-// how far it got and how fast it's going.
+const POLL_PAGE_SIZE = 500;
+const DEFAULT_POLL_CONCURRENCY = 25;
+// Progress is logged every PROGRESS_EVERY checked triggers, so a long cycle shows its pace.
 const PROGRESS_EVERY = 1000;
 
-async function runPollingCycle() {
-  console.log("[polling] Starting polling cycle...");
-  const cycleStart = Date.now();
+/** Concurrent checks per process: POLL_CONCURRENCY (1-500), default 25. */
+function pollConcurrency(env = process.env) {
+  const n = Number(env.POLL_CONCURRENCY);
+  return Number.isInteger(n) && n >= 1 && n <= 500 ? n : DEFAULT_POLL_CONCURRENCY;
+}
 
-  const triggers = await prisma.trigger.findMany({
-    where: {
-      type: "POLLING",
-      zap: { status: "ENABLED" },
-    },
-    include: { zap: true, connection: true },
-  });
-  const loadedMs = Date.now() - cycleStart;
-
-  console.log(`[polling] Found ${triggers.length} active polling trigger(s) (loaded in ${loadedMs}ms)`);
-
-  let checked = 0;
-  for (const trigger of triggers) {
-    checked += 1;
-    if (checked % PROGRESS_EVERY === 0) {
-      const secs = (Date.now() - cycleStart) / 1000;
-      console.log(`[polling] progress ${checked}/${triggers.length} triggers in ${secs.toFixed(1)}s (${(checked / secs).toFixed(1)}/s)`);
-    }
+/**
+ * claim(triggerId) -> true if this process should check the trigger this cycle. The Redis key
+ * lives for ttlMs (a bit less than the cycle interval): until it expires, other processes (and
+ * this one's next cycle) leave the trigger alone; a process that dies mid-check frees it then.
+ * If Redis is unreachable the trigger is checked anyway: a duplicate check is harmless (runs are
+ * deduplicated by idempotency key), a skipped one would delay events.
+ */
+function createPollClaim(redis, ttlMs) {
+  if (!redis) return async () => true;
+  return async (triggerId) => {
     try {
-      const provider = trigger.config?.provider || "";
-
-      // 1. GitHub Integration (new_issue, new_push)
-      if (provider === "github") {
-        await pollGitHubTrigger(trigger);
-        continue;
-      }
-
-      // 2. Gmail Integration (new_email)
-      if (provider === "gmail") {
-        await pollGmailTrigger(trigger);
-        continue;
-      }
-
-      // 3. Slack Integration (new_message)
-      if (provider === "slack") {
-        await pollSlackTrigger(trigger);
-        continue;
-      }
-
-      console.warn(`[polling] Trigger ${trigger.id} (Flow ${trigger.zapId}) has unsupported provider "${provider}"; skipped. Disable or edit this Flow.`);
+      return (await redis.set(`flowline:poll-claim:${triggerId}`, String(process.pid), "PX", ttlMs, "NX")) === "OK";
     } catch (err) {
-      console.error(`[polling] Error processing trigger ${trigger.id}:`, err.message);
+      console.warn(`[polling] could not claim trigger ${triggerId} in Redis (${err.message}); checking it anyway`);
+      return true;
     }
+  };
+}
+
+/** Runs fn over items with at most `limit` running at once. */
+async function forEachConcurrently(items, limit, fn) {
+  let next = 0;
+  const lane = async () => {
+    while (next < items.length) {
+      const item = items[next++];
+      await fn(item);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, lane));
+}
+
+/** Checks one trigger with its app's poller. Throws on failures the poller reports. */
+async function pollTrigger(trigger) {
+  const provider = trigger.config?.provider || "";
+  if (provider === "github") return pollGitHubTrigger(trigger); // new_issue, new_push
+  if (provider === "gmail") return pollGmailTrigger(trigger); // new_email
+  if (provider === "slack") return pollSlackTrigger(trigger); // new_message
+  console.warn(`[polling] Trigger ${trigger.id} (Flow ${trigger.zapId}) has unsupported provider "${provider}"; skipped. Disable or edit this Flow.`);
+}
+
+async function runPollingCycle({ concurrency = pollConcurrency(), claim = async () => true, pageSize = POLL_PAGE_SIZE } = {}) {
+  console.log(`[polling] Starting polling cycle (${concurrency} at a time)...`);
+  const cycleStart = Date.now();
+  const stats = { checked: 0, skipped: 0, failed: 0 };
+  let cursor = null;
+
+  for (;;) {
+    const page = await prisma.trigger.findMany({
+      where: { type: "POLLING", zap: { status: "ENABLED" } },
+      include: { zap: true, connection: true },
+      orderBy: { id: "asc" },
+      take: pageSize,
+      ...(cursor && { cursor: { id: cursor }, skip: 1 }),
+    });
+    if (page.length === 0) break;
+
+    await forEachConcurrently(page, concurrency, async (trigger) => {
+      if (!(await claim(trigger.id))) {
+        stats.skipped += 1; // another process has it this cycle
+        return;
+      }
+      try {
+        await pollTrigger(trigger);
+      } catch (err) {
+        stats.failed += 1;
+        console.error(`[polling] Error processing trigger ${trigger.id}:`, err.message);
+      } finally {
+        stats.checked += 1;
+        if (stats.checked % PROGRESS_EVERY === 0) {
+          const secs = (Date.now() - cycleStart) / 1000;
+          console.log(`[polling] progress ${stats.checked} triggers checked in ${secs.toFixed(1)}s (${(stats.checked / secs).toFixed(1)}/s)`);
+        }
+      }
+    });
+
+    if (page.length < pageSize) break;
+    cursor = page[page.length - 1].id;
   }
 
   const secs = (Date.now() - cycleStart) / 1000;
-  const rate = triggers.length && secs > 0 ? ` (${(triggers.length / secs).toFixed(1)} triggers/s)` : "";
-  console.log(`[polling] Cycle complete: ${triggers.length} trigger(s) in ${secs.toFixed(1)}s${rate}`);
+  const rate = stats.checked && secs > 0 ? ` (${(stats.checked / secs).toFixed(1)} triggers/s)` : "";
+  const skipped = stats.skipped ? `, ${stats.skipped} left to other processes` : "";
+  const failed = stats.failed ? `, ${stats.failed} failed` : "";
+  console.log(`[polling] Cycle complete: ${stats.checked} trigger(s) checked in ${secs.toFixed(1)}s${rate}${skipped}${failed}`);
+  return stats;
 }
 
 async function pollSingleTrigger(trigger) {
@@ -702,6 +750,7 @@ let isSchedulerRunning = false;
 let isCycleRunning = false;
 let schedulerTimeout = null;
 let activeCyclePromise = null;
+let cycleOptions = {}; // set by startPollingScheduler (concurrency, Redis claim)
 
 async function executeCycle() {
   if (isCycleRunning) {
@@ -711,7 +760,7 @@ async function executeCycle() {
   isCycleRunning = true;
   activeCyclePromise = (async () => {
     try {
-      await runPollingCycle();
+      await runPollingCycle(cycleOptions);
     } catch (err) {
       console.error("[polling] Unhandled error in polling cycle:", err.message);
     } finally {
@@ -769,7 +818,11 @@ function resolvePollingInterval(customIntervalMs) {
   return DEFAULT_INTERVAL_MS;
 }
 
-async function startPollingScheduler(customIntervalMs) {
+/**
+ * Starts polling now and every interval. redis (optional): shares the work between worker
+ * processes, each trigger checked by one of them per cycle (see createPollClaim).
+ */
+async function startPollingScheduler(customIntervalMs, { redis } = {}) {
   if (isSchedulerRunning) {
     console.log("[polling] Polling scheduler is already running in this process.");
     return;
@@ -777,7 +830,9 @@ async function startPollingScheduler(customIntervalMs) {
   isSchedulerRunning = true;
 
   const interval = resolvePollingInterval(customIntervalMs);
-  console.log(`[polling] Polling cron engine started (interval: ${Math.round(interval / 1000)}s)`);
+  // Claims expire a bit before the next cycle starts, so every trigger is due again by then.
+  cycleOptions = { claim: createPollClaim(redis, Math.max(1000, Math.floor(interval * 0.8))) };
+  console.log(`[polling] Polling cron engine started (interval: ${Math.round(interval / 1000)}s, ${pollConcurrency()} checks at a time${redis ? ", shared through Redis" : ""})`);
 
   const scheduleNext = () => {
     if (!isSchedulerRunning) return;
@@ -809,6 +864,9 @@ if (require.main === module) {
 
 module.exports = {
   runPollingCycle,
+  createPollClaim,
+  forEachConcurrently,
+  pollConcurrency,
   pollGitHubTrigger,
   pollGmailTrigger,
   pollSlackTrigger,
