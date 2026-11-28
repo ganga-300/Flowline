@@ -8,6 +8,7 @@ const { lockedForSeconds, recordFailure, clearFailures } = require("../lib/login
 const requireAuth = require("../middleware/auth");
 const { sendEmail, appUrl, passwordResetEmail } = require("../../../worker/src/email");
 const { cleanupExpiredDemos, demoLimitReached, createDemoAccount, isDemoEmail } = require("../lib/demoAccount");
+const { signupLimit, demoLimit, resetLimit } = require("../lib/ipLimiter");
 
 // GitHub/Slack/Gmail accounts are connected through /connections/<app>/start (routes/connections).
 
@@ -59,7 +60,7 @@ const publicUser = (user) => ({
   isDemo: isDemoEmail(user.email),
 });
 
-router.post("/signup", async (req, res) => {
+router.post("/signup", signupLimit, async (req, res) => {
   const { password } = req.body || {};
   const inputError = credentialsError(req.body?.email, password);
   if (inputError) {
@@ -121,7 +122,7 @@ router.post("/login", async (req, res) => {
  * working Flows and run history (see lib/demoAccount.js). Expired demo accounts are removed
  * first; a daily cap keeps the demo from being abused.
  */
-router.post("/demo", async (req, res) => {
+router.post("/demo", demoLimit, async (req, res) => {
   await cleanupExpiredDemos(prisma);
   if (await demoLimitReached(prisma)) {
     return res.status(429).json({ error: "The live demo is busy right now. Create a free account instead; it takes a few seconds." });
@@ -212,7 +213,7 @@ function tooManyResets(email, now = Date.now()) {
  * POST /auth/forgot-password - { email }. Always answers the same way, so it can't be used
  * to find out which emails have accounts; an existing account gets a one-hour reset link.
  */
-router.post("/forgot-password", async (req, res) => {
+router.post("/forgot-password", resetLimit, async (req, res) => {
   const email = typeof req.body?.email === "string" ? normalizeEmail(req.body.email) : "";
   if (!EMAIL_PATTERN.test(email)) return res.status(400).json({ error: "Enter a valid email address." });
 

@@ -6,6 +6,8 @@ const jwt = require("jsonwebtoken");
 // provider's authorize URL and must never work as a login token (or a login token as state).
 const SESSION = "session";
 const OAUTH_STATE = "oauth_state";
+const OAUTH_TICKET = "oauth_ticket";
+const OAUTH_TICKET_TTL_SECONDS = 60;
 
 /**
  * tokenVersion: the user's current version (User.tokenVersion). Changing the password,
@@ -22,6 +24,24 @@ function verifySessionToken(token) {
   // values had `provider`); they expire on their own within 7 days.
   const legacySession = decoded.typ === undefined && decoded.provider === undefined;
   if (decoded.typ !== SESSION && !legacySession) throw new Error("Not a login token");
+  return decoded;
+}
+
+/**
+ * A one-minute ticket for starting an OAuth connection. The browser opens the start URL as a
+ * full-page navigation, so whatever it carries lands in browser history and server logs; a
+ * ticket that only works there, once, for a minute, keeps the 7-day login token out of them.
+ */
+function signOAuthTicket(userId) {
+  return jwt.sign({ userId, typ: OAUTH_TICKET, jti: crypto.randomBytes(12).toString("hex") }, process.env.JWT_SECRET, {
+    expiresIn: OAUTH_TICKET_TTL_SECONDS,
+  });
+}
+
+/** Returns the decoded ticket; throws if it is invalid, expired or not an OAuth ticket. */
+function verifyOAuthTicket(ticket) {
+  const decoded = jwt.verify(ticket, process.env.JWT_SECRET);
+  if (decoded.typ !== OAUTH_TICKET) throw new Error("Not an OAuth ticket");
   return decoded;
 }
 
@@ -50,4 +70,4 @@ function safeReturnUrl(value) {
   return ok ? value : "/connections";
 }
 
-module.exports = { signSessionToken, verifySessionToken, signOAuthState, verifyOAuthState, safeReturnUrl };
+module.exports = { signSessionToken, verifySessionToken, signOAuthTicket, verifyOAuthTicket, signOAuthState, verifyOAuthState, safeReturnUrl, OAUTH_TICKET_TTL_SECONDS };

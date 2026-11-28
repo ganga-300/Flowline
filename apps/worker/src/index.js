@@ -20,6 +20,7 @@ const { runWithRetry, retryableError, executionKey, planRecovery, planRetryCarry
 const { resumeJobIdFor, JOB_RETENTION } = require("./runQueue");
 const { startRecoveryScheduler } = require("./runRecovery");
 const { aiPromptTemplate } = require("./aiStep");
+const { aiRequestBody } = require("./aiModels");
 const { executeHttpRequest } = require("./integrations/http/request");
 const { fetchWithTimeout } = require("./fetchWithTimeout");
 const { startPollingScheduler, stopPollingScheduler, waitForPollingCycle } = require("./pollingCron");
@@ -68,12 +69,13 @@ async function executeActionStep(step, context) {
 }
 
 async function executeAiStep(step) {
-  const { model = "meta-llama/llama-3.1-8b-instruct:free" } = step.config;
   if (!process.env.OPENROUTER_API_KEY) {
     throw new Error("AI step needs OPENROUTER_API_KEY in the worker's environment.");
   }
 
   const prompt = resolveTemplate(step._context, aiPromptTemplate(step.config));
+  // Only allowed models, bounded prompt and answer: it's the operator's key (aiModels.js).
+  const body = aiRequestBody(step.config, prompt);
 
   const res = await fetchWithTimeout("https://openrouter.ai/api/v1/chat/completions", {
     method: "POST",
@@ -81,10 +83,7 @@ async function executeAiStep(step) {
       "Content-Type": "application/json",
       Authorization: `Bearer ${process.env.OPENROUTER_API_KEY}`,
     },
-    body: JSON.stringify({
-      model,
-      messages: [{ role: "user", content: prompt }],
-    }),
+    body: JSON.stringify(body),
   });
 
   if (!res.ok) {

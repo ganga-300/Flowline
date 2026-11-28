@@ -101,9 +101,9 @@ export default function AppsPage() {
   const rows = useMemo(() => filterApps(APPS, { query, status }, byApp), [query, status, byApp]);
   const openApp = APPS.find((a) => a.id === openAppId) || null;
 
-  const handleConnect = (provider) => {
+  const handleConnect = async (provider) => {
     // Come back with the app open, so the new account shows up right where they started.
-    if (!startOAuth(provider, `/connections?app=${encodeURIComponent(provider)}`)) {
+    if (!(await startOAuth(provider, `/connections?app=${encodeURIComponent(provider)}`))) {
       setToast({ tone: "danger", message: "Please log in again to connect an account." });
     }
   };
