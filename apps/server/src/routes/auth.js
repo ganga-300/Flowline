@@ -7,6 +7,7 @@ const { signSessionToken } = require("../lib/authTokens");
 const { lockedForSeconds, recordFailure, clearFailures } = require("../lib/loginThrottle");
 const requireAuth = require("../middleware/auth");
 const { sendEmail, appUrl, passwordResetEmail } = require("../../../worker/src/email");
+const { cleanupExpiredDemos, demoLimitReached, createDemoAccount, isDemoEmail } = require("../lib/demoAccount");
 
 // GitHub/Slack/Gmail accounts are connected through /connections/<app>/start (routes/connections).
 
@@ -50,7 +51,13 @@ async function findUserByEmail(email) {
   );
 }
 
-const publicUser = (user) => ({ id: user.id, email: user.email, createdAt: user.createdAt, emailAlerts: user.emailAlerts ?? true });
+const publicUser = (user) => ({
+  id: user.id,
+  email: user.email,
+  createdAt: user.createdAt,
+  emailAlerts: user.emailAlerts ?? true,
+  isDemo: isDemoEmail(user.email),
+});
 
 router.post("/signup", async (req, res) => {
   const { password } = req.body || {};
@@ -105,6 +112,26 @@ router.post("/login", async (req, res) => {
   const token = signSessionToken(user.id, user.tokenVersion ?? 0);
 
   res.status(200).json({ token, user: { id: user.id, email: user.email } });
+});
+
+// ── Live demo ──
+
+/**
+ * POST /auth/demo - "Try the live demo": signs the visitor into a fresh demo account with
+ * working Flows and run history (see lib/demoAccount.js). Expired demo accounts are removed
+ * first; a daily cap keeps the demo from being abused.
+ */
+router.post("/demo", async (req, res) => {
+  await cleanupExpiredDemos(prisma);
+  if (await demoLimitReached(prisma)) {
+    return res.status(429).json({ error: "The live demo is busy right now. Create a free account instead; it takes a few seconds." });
+  }
+  // Loaded here, not at the top: the queue opens a Redis connection, which the other auth
+  // routes (and their tests) don't need.
+  const { zapExecutionQueue } = require("../Queue");
+  const { createAndQueueRun } = require("../../../worker/src/runQueue");
+  const user = await createDemoAccount(prisma, zapExecutionQueue, createAndQueueRun);
+  res.status(201).json({ token: signSessionToken(user.id, user.tokenVersion ?? 0), user: { id: user.id, email: user.email } });
 });
 
 // ── The signed-in account (Settings) ──

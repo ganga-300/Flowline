@@ -1,7 +1,19 @@
 # Flowline
 
+[![CI](https://github.com/ganga-300/Flowline/actions/workflows/ci.yml/badge.svg)](https://github.com/ganga-300/Flowline/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+
 A workflow automation product for GitHub, Gmail and Slack: when something happens in one
 app, a **Flow** automatically does something in another, with no code.
+
+**[Live app](https://flowline-iota.vercel.app)** · **[Try the live demo](https://flowline-iota.vercel.app/demo)**
+(no signup: a sample account with working Flows and run history, deleted after 24 hours)
+
+![Flowline landing page](docs/screenshots/landing.jpg)
+
+| Build a Flow | See every run |
+|---|---|
+| ![The Flow builder: a webhook trigger, a filter and an action, each marked Ready](docs/screenshots/builder.png) | ![Flow History: runs that succeeded and one stopped by a filter](docs/screenshots/history.png) |
 
 > *New GitHub issue → summarize it with AI → post the summary to Slack.*
 > *Webhook received → filter on a field → send an email.*
@@ -20,6 +32,8 @@ duplicate requests to providers after a crash.
   same rule.
 - **Templates and onboarding**: start from a ready-made Flow (e.g. *new GitHub issue → Slack*)
   and a getting-started checklist on the dashboard.
+- **Live demo**: one click opens a throwaway account with two working webhook Flows and real
+  run history (including a run a Filter stopped), no signup or connected apps needed.
 - **Triggers**
   - Webhook: a unique URL that starts a run on each `POST`
   - Gmail: new email (polling)
@@ -109,6 +123,13 @@ Most of this is documented in [`docs/25-reliability-and-load-results.md`](docs/2
 
 - Worker SIGKILLed twice during a 500-event run: **0 lost runs, 0 stuck runs, 0 duplicate requests**.
 - Webhook endpoint held **1,000 req/s** with a p95 of 2–6 ms.
+
+**Capacity** (simulated users up to 100,000, fake apps with real-world latency; details in
+[doc 28](docs/28-capacity-baseline.md)): one deployment serves **~500 active users** today.
+The limits are polling one trigger at a time (3.3 checks/s), a worker that runs one job at a
+time, and a Slack rate limit shared by all users. Webhook intake stayed under 10 ms p95 at
+500 req/s with 100,000 users in the database. Doc 28 also lays out what reaching 1 million
+users would take.
 
 ## Running locally
 
@@ -200,7 +221,7 @@ Production requires `TOKEN_ENCRYPTION_KEY` and `JWT_SECRET`
 
 ## Docs
 
-[`docs/`](docs) holds 27 milestone write-ups, in build order:
+[`docs/`](docs) holds 28 milestone write-ups, in build order:
 
 - PRD and schema design
 - The webhook → queue → worker loop
@@ -214,3 +235,4 @@ Production requires `TOKEN_ENCRYPTION_KEY` and `JWT_SECRET`
 - Reliability and load results
 - Token encryption
 - Deployment
+- Capacity baseline: how many users one deployment serves, and what 1 million would take

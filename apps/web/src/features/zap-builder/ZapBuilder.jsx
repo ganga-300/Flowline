@@ -16,6 +16,7 @@ import { StepCard } from "./StepCard";
 import { AddStepButton } from "./AddStepButton";
 import { StepList } from "./StepList";
 import { StepDrawer } from "./StepDrawer";
+import { WakingBanner } from "@/components/layout/WakingBanner";
 
 const registry = { getIntegration, getIntegrationAction };
 const ROOT_WIDTH = "w-[min(36rem,calc(100vw-2rem))]";
@@ -103,6 +104,7 @@ export function ZapBuilder() {
 
   return (
     <div className="flex min-h-screen flex-col bg-canvas">
+      <WakingBanner />
       <BuilderHeader
         zapName={builder.zapName}
         onRename={builder.setZapName}

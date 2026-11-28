@@ -9,6 +9,7 @@ import { Button, Spinner } from "@/components/ui";
 import { useAuthProtection } from "@/lib/useAuthProtection";
 import { authFetch } from "@/lib/api";
 import { Logo } from "./Logo";
+import { WakingBanner } from "./WakingBanner";
 
 // Dispatched on window when alerts are dismissed, so the nav badge recounts right away.
 export const ALERTS_CHANGED = "flowline:alerts-changed";
@@ -149,6 +150,7 @@ export function AppShell({ children }) {
 
   return (
     <div className="min-h-screen bg-canvas">
+      <WakingBanner />
       <aside className="fixed inset-y-0 left-0 hidden w-60 border-r border-line bg-surface lg:block">{sidebar}</aside>
 
       <header className="sticky top-0 z-30 flex h-14 items-center justify-between border-b border-line bg-surface/90 px-4 backdrop-blur lg:hidden">
@@ -173,7 +175,20 @@ export function AppShell({ children }) {
       )}
 
       <main className="lg:pl-60">
-        <div className="mx-auto max-w-6xl px-4 py-8 sm:px-6 lg:px-10 lg:py-10">{children}</div>
+        <div className="mx-auto max-w-6xl px-4 py-8 sm:px-6 lg:px-10 lg:py-10">
+          {email?.endsWith("@demo.flowline.app") && (
+            <div className="mb-6 flex flex-col gap-3 rounded-card border border-primary/20 bg-primary-soft px-4 py-3 text-sm sm:flex-row sm:items-center sm:justify-between">
+              <p className="text-ink-muted">
+                <span className="font-medium text-ink">You&apos;re exploring a demo account.</span>{" "}Its two Flows and their runs are
+                real; send them events, edit them, build your own. It&apos;s deleted after 24 hours.
+              </p>
+              <Button size="sm" className="shrink-0" onClick={() => { localStorage.removeItem("flowline_token"); router.push("/signup"); }}>
+                Create your own account
+              </Button>
+            </div>
+          )}
+          {children}
+        </div>
       </main>
     </div>
   );

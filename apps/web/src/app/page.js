@@ -40,8 +40,9 @@ export default function LandingPage() {
             </p>
             <div className="mt-9 flex flex-col justify-center gap-3 sm:flex-row">
               <Button href="/signup" size="lg" rightIcon={<ArrowRight className="size-4" />}>Get started</Button>
-              <Button href="#how-it-works" size="lg" variant="outline" className="bg-white/70 backdrop-blur">See how it works</Button>
+              <Button href="/demo" size="lg" variant="outline" className="bg-white/70 backdrop-blur">Try the live demo</Button>
             </div>
+            <p className="mt-3 text-sm text-ink-muted">The demo needs no signup: a sample account with working Flows and run history.</p>
           </div>
           <div className="relative mx-auto mt-16 max-w-5xl px-4 pb-24 sm:mt-20 sm:px-8 sm:pb-32">
             <HeroPreview />

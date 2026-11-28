@@ -1,0 +1,20 @@
+# Render's free plan puts the API to sleep after 15 minutes without requests, and the first
+# visitor then waits ~30 seconds. This pings the health check every 10 minutes to keep it awake
+# (one always-on free service fits in Render's 750 free hours a month).
+# GitHub may delay scheduled runs at busy times; an external pinger (UptimeRobot,
+# cron-job.org) on the same URL is more punctual. Set the repository variable API_HEALTH_URL
+# to change the address.
+name: Keep the API awake
+
+on:
+  schedule:
+    - cron: "*/10 * * * *"
+  workflow_dispatch:
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Ping the health check
+        run: curl -fsS --retry 2 --max-time 90 "${{ vars.API_HEALTH_URL || 'https://flowline-5xey.onrender.com/health' }}"
