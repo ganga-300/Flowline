@@ -28,6 +28,17 @@ function isRetryable(err) {
   return Boolean(code && SAFE_NETWORK_CODES.has(code));
 }
 
+const MAX_RETRY_AFTER_MS = 60_000;
+
+/**
+ * How long to wait before the next attempt: what the app asked for (Retry-After, at most a
+ * minute) or exponential backoff (500 ms, 1 s, ...).
+ */
+function retryDelayMs(err, attempt, baseDelayMs) {
+  if (Number.isFinite(err?.retryAfterMs) && err.retryAfterMs > 0) return Math.min(err.retryAfterMs, MAX_RETRY_AFTER_MS);
+  return baseDelayMs * 2 ** (attempt - 1);
+}
+
 async function runWithRetry(fn, { attempts = 3, baseDelayMs = 500, sleep, onAttemptStart, onAttemptFailed } = {}) {
   const wait = sleep || ((ms) => new Promise((r) => setTimeout(r, ms)));
   for (let attempt = 1; attempt <= attempts; attempt++) {
@@ -38,7 +49,7 @@ async function runWithRetry(fn, { attempts = 3, baseDelayMs = 500, sleep, onAtte
       const willRetry = attempt < attempts && isRetryable(err);
       if (onAttemptFailed) await onAttemptFailed(attempt, err, willRetry);
       if (!willRetry) throw err;
-      await wait(baseDelayMs * 2 ** (attempt - 1));
+      await wait(retryDelayMs(err, attempt, baseDelayMs));
     }
   }
   throw new Error("runWithRetry: no attempts made");
@@ -113,4 +124,4 @@ function planRetryCarryOver(steps, originalExecutions, originalRunId) {
   return rows;
 }
 
-module.exports = { isRetryable, retryableError, runWithRetry, executionKey, planRecovery, planRetryCarryOver, RETRYABLE_STATUSES };
+module.exports = { isRetryable, retryableError, runWithRetry, retryDelayMs, executionKey, planRecovery, planRetryCarryOver, RETRYABLE_STATUSES };

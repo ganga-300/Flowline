@@ -124,12 +124,19 @@ Most of this is documented in [`docs/25-reliability-and-load-results.md`](docs/2
 - Worker SIGKILLed twice during a 500-event run: **0 lost runs, 0 stuck runs, 0 duplicate requests**.
 - Webhook endpoint held **1,000 req/s** with a p95 of 2–6 ms.
 
-**Capacity** (simulated users up to 100,000, fake apps with real-world latency; details in
-[doc 28](docs/28-capacity-baseline.md)): one deployment serves **~500 active users** today.
-The limits are polling one trigger at a time (3.3 checks/s), a worker that runs one job at a
-time, and a Slack rate limit shared by all users. Webhook intake stayed under 10 ms p95 at
-500 req/s with 100,000 users in the database. Doc 28 also lays out what reaching 1 million
-users would take.
+**Capacity** (simulated users up to 100,000, fake apps with real-world latency):
+
+- [Doc 28](docs/28-capacity-baseline.md) measured one deployment at **~500 active users**,
+  limited by polling one trigger at a time, a worker running one job at a time, and one Slack
+  rate limit shared by every user.
+- [Doc 29](docs/29-scaling-fixes.md) fixed all three, on the same machine and tests:
+  - polling 20,000 triggers takes **260 s instead of ~1.7 h**, and two worker processes split
+    them with none checked twice
+  - Slack Flows run at **50 runs/s instead of 0.9**
+  - Flows with an app call run at **~170 runs/s instead of 7.7**
+
+  That's **~10,000 active users per process**, scaling out with more worker processes.
+- Webhook intake stays under 10 ms p95 at 500 req/s with 100,000 users in the database.
 
 ## Running locally
 
@@ -221,7 +228,7 @@ Production requires `TOKEN_ENCRYPTION_KEY` and `JWT_SECRET`
 
 ## Docs
 
-[`docs/`](docs) holds 28 milestone write-ups, in build order:
+[`docs/`](docs) holds 29 milestone write-ups, in build order:
 
 - PRD and schema design
 - The webhook → queue → worker loop
@@ -236,3 +243,4 @@ Production requires `TOKEN_ENCRYPTION_KEY` and `JWT_SECRET`
 - Token encryption
 - Deployment
 - Capacity baseline: how many users one deployment serves, and what 1 million would take
+- Scaling fixes: concurrent shared polling, concurrent jobs, per-account rate limits (before/after)

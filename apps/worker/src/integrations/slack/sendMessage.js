@@ -1,11 +1,8 @@
 const prisma = require("../../prismaClient");
 const { fetchWithTimeout } = require("../../fetchWithTimeout");
 const { resolveTemplate } = require("../../conditions");
-const TokenBucket = require("../../rateLimiter");
 const { slackApiError } = require("./errors");
-
-// Slack rate limiter: 5 messages burst capacity, 1 msg/sec refill rate
-const slackBucket = new TokenBucket(5, 1);
+const { slackMessages, retryAfterMs } = require("../../keyedRateLimiter");
 
 // Slack incoming webhooks are only ever served from these hosts. Anything else would let a
 // step POST to an arbitrary address, including private/internal ones (SSRF).
@@ -49,8 +46,9 @@ async function executeSlackSendMessage(step, context) {
     throw new Error("Slack Send Message step has no channel selected. Choose a channel in the step settings.");
   }
 
-  // Apply rate limiter before outbound request
-  await slackBucket.consume();
+  // Slack allows about one message per second per channel: limit per workspace + channel, not
+  // one line for every user (see keyedRateLimiter.js).
+  await slackMessages.take(`slack:${connectionId || "webhook"}:${channel || webhookUrl}`);
 
   // 1. Direct Webhook execution if specified
   if (webhookUrl) {
@@ -85,7 +83,8 @@ async function executeSlackSendMessage(step, context) {
 
   const data = await res.json();
   if (!data.ok) {
-    throw slackApiError(data.error);
+    // Rate limited: Slack says how long to wait (Retry-After); the retry waits that long.
+    throw Object.assign(slackApiError(data.error), { retryAfterMs: retryAfterMs(res) });
   }
 
   return { output: { status: "SENT", messageId: data.ts, channel } };

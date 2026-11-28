@@ -11,7 +11,7 @@ const { redisUrl } = require("../../server/src/config");
 const prisma = require("./prismaClient");
 const { evaluateCondition, resolveTemplate } = require("./conditions");
 const { executeFormatterStep } = require("./formatter");
-const TokenBucket = require("./rateLimiter");
+const { httpRequests, hostKey } = require("./keyedRateLimiter");
 const { getIntegrationHandler } = require("./integrations/registry");
 const { missingStepConfig } = require("./integrations/requiredConfig");
 const { emailFlowFailed } = require("./alertEmails");
@@ -23,16 +23,22 @@ const { aiPromptTemplate } = require("./aiStep");
 const { executeHttpRequest } = require("./integrations/http/request");
 const { fetchWithTimeout } = require("./fetchWithTimeout");
 const { startPollingScheduler, stopPollingScheduler, waitForPollingCycle } = require("./pollingCron");
+const { startRetentionScheduler } = require("./runRetention");
 const { noteConnectionError, markConnectionHealthy, stepConnectionId } = require("./connectionHealth");
 const { FINISHED_RUN_STATUSES, shouldCancelRun } = require("./runGate");
 
-const slackBucket = new TokenBucket(5, 1); // 5 tokens capacity, 1 token/second refill
 const connection = new IORedis(redisUrl(), {
   maxRetriesPerRequest: null,
 });
 
 
 const zapExecutionQueue = new Queue("zap-execution", { connection });
+
+/** Runs processed at once: WORKER_CONCURRENCY (1-200), default 20. */
+function workerConcurrency(env = process.env) {
+  const n = Number(env.WORKER_CONCURRENCY);
+  return Number.isInteger(n) && n >= 1 && n <= 200 ? n : 20;
+}
 
 const MAX_ATTEMPTS = 3;
 const BASE_BACKOFF_MS = 500;
@@ -56,7 +62,8 @@ async function executeActionStep(step, context) {
 
   // Custom HTTP request step (no provider): templating, status checks and SSRF guard
   // live in integrations/http/request.js (shared with the builder's Test button).
-  await slackBucket.consume();
+  // Limited per destination host (it used to share Slack's single 1-per-second bucket).
+  await httpRequests.take(hostKey(step.config?.url));
   return executeHttpRequest(step.config || {}, context);
 }
 
@@ -489,7 +496,10 @@ const worker = new Worker(
   // maxStalledCount: how many times a job may be recovered after a worker crash before
   // BullMQ gives up on it (default 1); crash recovery itself is handled above.
   // JOB_RETENTION: finished jobs are trimmed instead of kept in Redis forever (runQueue.js).
-  { connection, maxStalledCount: 3, ...JOB_RETENTION }
+  // concurrency: runs processed at once (WORKER_CONCURRENCY, default 20). A run spends most of
+  // its time waiting on an app's API; one at a time capped the worker at ~8 runs/s
+  // (docs/28-capacity-baseline.md). Runs are independent, and each run's steps still run in order.
+  { connection, concurrency: workerConcurrency(), maxStalledCount: 3, ...JOB_RETENTION }
 );
 
 worker.on("error", (err) => console.error("[worker] connection error:", err));
@@ -506,8 +516,11 @@ const recoveryScheduler = startRecoveryScheduler({
   intervalMs: Number(process.env.RECOVERY_SWEEP_MS) >= 1000 ? Number(process.env.RECOVERY_SWEEP_MS) : undefined,
 });
 
+// Finished runs older than RUN_RETENTION_DAYS (default 30) are deleted hourly.
+const retentionScheduler = startRetentionScheduler({ prisma, redis: connection });
+
 // Automatically start background polling engine alongside the worker
-startPollingScheduler();
+startPollingScheduler(undefined, { redis: connection });
 
 const DEFAULT_SHUTDOWN_TIMEOUT_MS = 15000;
 const MIN_SHUTDOWN_TIMEOUT_MS = 1000;
@@ -551,6 +564,7 @@ async function handleShutdown(signal) {
   // 1. Stop background polling scheduler and recovery sweeps
   try {
     await recoveryScheduler.stop();
+    await retentionScheduler.stop();
     stopPollingScheduler();
   } catch (err) {
     hasError = true;

@@ -4,12 +4,15 @@
  * @param {{ action: string, repo: string, issueNumber?: number }} ctx
  */
 const { retryableError } = require("../../recovery");
+const { retryAfterMs } = require("../../keyedRateLimiter");
 
 async function githubApiError(res, ctx) {
   const err = await describeGithubError(res, ctx);
   const tagged = retryableError(err.message, res.status);
   // A 403 caused by the rate limit means the request was rejected, so it's safe to retry.
   if (res.status === 403 && res.headers?.get?.("x-ratelimit-remaining") === "0") tagged.retryable = true;
+  // GitHub's secondary rate limits say how long to wait; the retry waits that long.
+  tagged.retryAfterMs = retryAfterMs(res);
   return tagged;
 }
 
