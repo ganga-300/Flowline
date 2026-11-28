@@ -627,8 +627,13 @@ function slackTsFromMs(ms) {
  * queues a ZapRun per new item. Any other polling trigger (e.g. a legacy generic URL
  * poller, which the API no longer accepts) is skipped: nothing is fetched or run.
  */
+// Progress is logged every PROGRESS_EVERY triggers, so a slow cycle (many triggers) shows
+// how far it got and how fast it's going.
+const PROGRESS_EVERY = 1000;
+
 async function runPollingCycle() {
   console.log("[polling] Starting polling cycle...");
+  const cycleStart = Date.now();
 
   const triggers = await prisma.trigger.findMany({
     where: {
@@ -637,10 +642,17 @@ async function runPollingCycle() {
     },
     include: { zap: true, connection: true },
   });
+  const loadedMs = Date.now() - cycleStart;
 
-  console.log(`[polling] Found ${triggers.length} active polling trigger(s)`);
+  console.log(`[polling] Found ${triggers.length} active polling trigger(s) (loaded in ${loadedMs}ms)`);
 
+  let checked = 0;
   for (const trigger of triggers) {
+    checked += 1;
+    if (checked % PROGRESS_EVERY === 0) {
+      const secs = (Date.now() - cycleStart) / 1000;
+      console.log(`[polling] progress ${checked}/${triggers.length} triggers in ${secs.toFixed(1)}s (${(checked / secs).toFixed(1)}/s)`);
+    }
     try {
       const provider = trigger.config?.provider || "";
 
@@ -668,7 +680,9 @@ async function runPollingCycle() {
     }
   }
 
-  console.log("[polling] Cycle complete");
+  const secs = (Date.now() - cycleStart) / 1000;
+  const rate = triggers.length && secs > 0 ? ` (${(triggers.length / secs).toFixed(1)} triggers/s)` : "";
+  console.log(`[polling] Cycle complete: ${triggers.length} trigger(s) in ${secs.toFixed(1)}s${rate}`);
 }
 
 async function pollSingleTrigger(trigger) {
