@@ -1,4 +1,5 @@
 // Shared API helper with automatic Authorization bearer token header injection
+import { trackRequest } from "./serverWaking.js";
 
 export const API_BASE_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:4000";
 
@@ -18,10 +19,11 @@ export async function authFetch(urlOrPath, options = {}) {
     headers["Authorization"] = `Bearer ${token}`;
   }
 
-  const res = await fetch(url, {
+  // Tracked so a slow first request (the free API waking up) shows the waking banner.
+  const res = await trackRequest(fetch(url, {
     ...options,
     headers,
-  });
+  }));
 
   // The login token expired or is no longer valid: sign out and go to the login page,
   // instead of every page showing errors.

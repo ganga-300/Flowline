@@ -113,7 +113,7 @@ test("email alerts can be turned off and on; the account endpoint shows the sett
   assert.equal((await call("patch", "/me", { userId: "u1", body: { emailAlerts: "no" } })).status, 400);
   assert.equal((await call("patch", "/me", { userId: "u1", body: { emailAlerts: false } })).body.user.emailAlerts, false);
   const me = await call("get", "/me", { userId: "u1" });
-  assert.deepEqual(me.body.user, { id: "u1", email: "ana@example.test", createdAt: new Date(0), emailAlerts: false });
+  assert.deepEqual(me.body.user, { id: "u1", email: "ana@example.test", createdAt: new Date(0), emailAlerts: false, isDemo: false });
 });
 
 test("deleting the account needs the password", async () => {

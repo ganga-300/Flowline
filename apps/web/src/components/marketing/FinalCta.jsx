@@ -13,7 +13,7 @@ export function FinalCta() {
           <p className="mx-auto mt-4 max-w-md text-base text-ink-muted">Connect your apps and build your first Flow in a few minutes.</p>
           <div className="mt-8 flex justify-center gap-3">
             <Button href="/signup" size="lg" rightIcon={<ArrowRight className="size-4" />}>Create your account</Button>
-            <Button href="/login" size="lg" variant="outline" className="bg-white/70">Log in</Button>
+            <Button href="/demo" size="lg" variant="outline" className="bg-white/70">Try the live demo</Button>
           </div>
         </div>
       </div>

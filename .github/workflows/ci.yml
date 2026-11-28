@@ -1,0 +1,53 @@
+# Runs every test suite, the linter and the production build on each push and pull request.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      # Tests mock the database and Redis; these only have to exist.
+      JWT_SECRET: ci-only-secret
+      GOOGLE_CLIENT_ID: ci-client-id
+      GOOGLE_CLIENT_SECRET: ci-client-secret
+      NEXT_TELEMETRY_DISABLED: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: apps/*/package-lock.json
+
+      # The worker uses the server's generated Prisma client, so the server goes first.
+      - name: Server - install and generate the Prisma client
+        working-directory: apps/server
+        run: npm ci && npx prisma generate
+      - name: Server - tests
+        working-directory: apps/server
+        run: npm test
+
+      - name: Worker - install
+        working-directory: apps/worker
+        run: npm ci
+      - name: Worker - tests
+        working-directory: apps/worker
+        run: npm test
+
+      - name: Web - install
+        working-directory: apps/web
+        run: npm ci
+      - name: Web - tests
+        working-directory: apps/web
+        run: npm test
+      - name: Web - lint
+        working-directory: apps/web
+        run: npx eslint src
+      - name: Web - production build
+        working-directory: apps/web
+        run: npx next build

@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Eye, EyeOff } from "lucide-react";
 import { API_BASE_URL } from "@/lib/api";
+import { trackedFetch } from "@/lib/serverWaking";
 import { Alert, Button, Field, Input } from "@/components/ui";
 import { RedirectIfSignedIn } from "@/components/marketing/RedirectIfSignedIn";
 
@@ -44,7 +45,7 @@ export function AuthForm({ mode }) {
     setError(null);
     setIsSubmitting(true);
     try {
-      const res = await fetch(`${API_BASE_URL}/auth/${mode}`, {
+      const res = await trackedFetch(`${API_BASE_URL}/auth/${mode}`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ email, password }),
@@ -131,6 +132,13 @@ export function AuthForm({ mode }) {
           </p>
         )}
       </form>
+
+      {mode === "login" && (
+        <p className="mt-6 rounded-control bg-white/60 px-3 py-2 text-center text-sm text-ink-muted">
+          Just looking around?{" "}
+          <Link href="/demo" className="font-medium text-primary hover:text-primary-hover">Try the live demo</Link>, no signup needed.
+        </p>
+      )}
 
       <p className="mt-6 text-center text-sm text-ink-muted">
         {copy.switchText}{" "}

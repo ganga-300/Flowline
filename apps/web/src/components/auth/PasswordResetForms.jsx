@@ -5,12 +5,13 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { MailCheck } from "lucide-react";
 import { API_BASE_URL } from "@/lib/api";
+import { trackedFetch } from "@/lib/serverWaking";
 import { Alert, Button, Field, Input } from "@/components/ui";
 
 const unreachable = "Can't reach the Flowline server right now. Please try again in a moment.";
 
 async function post(path, body) {
-  const res = await fetch(`${API_BASE_URL}${path}`, {
+  const res = await trackedFetch(`${API_BASE_URL}${path}`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body),
