@@ -5,7 +5,7 @@
  * the builder show.
  */
 const { allowedOrigins } = require("../config");
-const { safeReturnUrl } = require("./authTokens");
+const { safeReturnUrl, verifyOAuthTicket } = require("./authTokens");
 const { sessionUserId } = require("./session");
 
 /** The frontend URL for `returnUrl` (any unsafe value becomes /connections) with query params added. */
@@ -19,17 +19,45 @@ function redirectWithError(res, returnUrl, message) {
   return res.redirect(frontendUrl(returnUrl, { error: message }));
 }
 
-/** Like requireAuth, but the session token may come in ?token= and failures redirect back. */
+// Tickets already used, until they expire (one-minute tickets, one API process). A ticket
+// works once: a copy from browser history or a log is useless.
+const usedTickets = new Map(); // jti -> expiry (ms)
+
+function useTicketOnce(jti, expSeconds, now = Date.now()) {
+  for (const [id, exp] of usedTickets) if (exp < now) usedTickets.delete(id);
+  if (usedTickets.has(jti)) return false;
+  usedTickets.set(jti, expSeconds * 1000);
+  return true;
+}
+
+/**
+ * Like requireAuth, for the start routes: the browser arrives with ?ticket= (a one-minute,
+ * single-use ticket from POST /connections/oauth-ticket; never the login token), or an
+ * Authorization header. Failures redirect back to the page with an error.
+ */
 async function oauthStartAuth(req, res, next) {
   const header = req.headers.authorization;
-  const token = header?.startsWith("Bearer ") ? header.slice(7) : req.query.token;
-  if (!token) return redirectWithError(res, req.query.returnUrl, "Sign in to Flowline first, then connect the app.");
-  try {
-    req.userId = await sessionUserId(token);
-  } catch (err) {
-    if (!err.sessionEnded) return next(err);
-    return redirectWithError(res, req.query.returnUrl, "Your Flowline session has expired. Sign in again, then connect the app.");
+  if (header?.startsWith("Bearer ")) {
+    try {
+      req.userId = await sessionUserId(header.slice(7));
+      return next();
+    } catch (err) {
+      if (!err.sessionEnded) return next(err);
+      return redirectWithError(res, req.query.returnUrl, "Your Flowline session has expired. Sign in again, then connect the app.");
+    }
   }
+  const ticket = req.query.ticket;
+  if (!ticket) return redirectWithError(res, req.query.returnUrl, "Sign in to Flowline first, then connect the app.");
+  let decoded;
+  try {
+    decoded = verifyOAuthTicket(ticket);
+  } catch {
+    return redirectWithError(res, req.query.returnUrl, "That connect link expired. Click Connect again.");
+  }
+  if (!useTicketOnce(decoded.jti, decoded.exp)) {
+    return redirectWithError(res, req.query.returnUrl, "That connect link was already used. Click Connect again.");
+  }
+  req.userId = decoded.userId;
   next();
 }
 

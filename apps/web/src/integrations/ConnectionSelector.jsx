@@ -5,6 +5,7 @@ import { Plus, RefreshCw } from "lucide-react";
 import { authFetch } from "@/lib/api";
 import { startOAuth } from "@/lib/oauth";
 import { Alert, Button, Field, Select } from "@/components/ui";
+import { GoogleUnverifiedNote } from "./GoogleUnverifiedNote";
 
 /**
  * Account picker for one app. Lists the user's connections for providerId, selects the
@@ -48,8 +49,8 @@ export function ConnectionSelector({ providerId, providerName = "App", connectio
   const selected = accounts.find((c) => c.id === connectionId);
   const selectedBroken = selected?.status === "NEEDS_RECONNECT";
 
-  const connect = () => {
-    if (!startOAuth(providerId)) setNotice("Please log in again first.");
+  const connect = async () => {
+    if (!(await startOAuth(providerId))) setNotice("Please log in again first.");
   };
 
   return (
@@ -74,6 +75,7 @@ export function ConnectionSelector({ providerId, providerName = "App", connectio
         <div className="space-y-2 rounded-control border border-dashed border-line-strong p-3.5">
           <p className="text-sm text-ink-muted">No {providerName} account connected yet.</p>
           <Button variant="outline" size="sm" onClick={connect} leftIcon={<Plus className="size-3.5" />}>Connect {providerName}</Button>
+          {providerId === "gmail" && <GoogleUnverifiedNote />}
         </div>
       )}
 

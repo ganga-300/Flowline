@@ -2,6 +2,7 @@ const express = require("express");
 const router = express.Router();
 const prisma = require("../../prismaClient");
 const requireAuth = require("../../middleware/auth");
+const { signOAuthTicket, OAUTH_TICKET_TTL_SECONDS } = require("../../lib/authTokens");
 const gmailRouter = require("./gmail");
 const slackRouter = require("./slack");
 const githubRouter = require("./github");
@@ -10,6 +11,14 @@ const githubRouter = require("./github");
 router.use("/gmail", gmailRouter);
 router.use("/slack", slackRouter);
 router.use("/github", githubRouter);
+
+/**
+ * POST /connections/oauth-ticket - a one-minute, single-use ticket for opening
+ * /connections/<app>/start, so the login token never goes into a URL (see lib/authTokens.js).
+ */
+router.post("/oauth-ticket", requireAuth, (req, res) => {
+  res.json({ ticket: signOAuthTicket(req.userId), expiresIn: OAUTH_TICKET_TTL_SECONDS });
+});
 
 // Flows (owned by this user) whose trigger or steps use a connection, for "Used in N Flows".
 const ownZap = (userId) => ({

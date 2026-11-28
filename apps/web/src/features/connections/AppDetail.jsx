@@ -4,6 +4,7 @@ import Link from "next/link";
 import { AlertTriangle, ArrowUpRight, Play, Plus, RefreshCw, Unplug, X, Zap } from "lucide-react";
 import { Badge, Button } from "@/components/ui";
 import { AppGlyph } from "./AppGlyph";
+import { GoogleUnverifiedNote } from "@/integrations/GoogleUnverifiedNote";
 import { CONNECT_HINTS, accountLabel, brokenCount, connectedLabel, connectedOn, needsReconnect, reconnectMessage, usageText } from "./appsDirectory";
 
 function Section({ title, count, children }) {
@@ -166,6 +167,7 @@ export function AppDetail({ app, accounts, titleId, newConnectionId, onClose, on
               {accounts.length > 0 ? "Connect another account" : `Connect ${app.name}`}
             </Button>
             {CONNECT_HINTS[app.id] && <p className="mt-2 text-xs text-ink-faint">{CONNECT_HINTS[app.id]}</p>}
+            {app.id === "gmail" && <GoogleUnverifiedNote className="mt-3" />}
           </>
         ) : (
           <Button className="w-full" href="/flows/new" leftIcon={<Plus className="size-4" />}>Create a Flow</Button>

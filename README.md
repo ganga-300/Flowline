@@ -138,6 +138,21 @@ Most of this is documented in [`docs/25-reliability-and-load-results.md`](docs/2
   That's **~10,000 active users per process**, scaling out with more worker processes.
 - Webhook intake stays under 10 ms p95 at 500 req/s with 100,000 users in the database.
 
+## Security
+
+- OAuth tokens encrypted at rest (AES-256-GCM); passwords hashed with bcrypt.
+- Login tokens are versioned, so a password change, a password reset or "log out everywhere"
+  ends every older session.
+- Connecting an app uses a one-minute, single-use ticket. The login token never appears in a
+  URL, browser history or server logs.
+- Every query is scoped to the signed-in user. OAuth `state` is signed and checked, and
+  `returnUrl` can only point back into the app.
+- Content-Security-Policy and related headers on the web app; strict headers on the API.
+- Per-IP limits on signup, the live demo and "forgot password". Failed logins are limited per
+  email.
+- The HTTP step blocks private and internal addresses (SSRF guard). AI steps can only use an
+  allowed list of models, with capped prompt and answer sizes.
+
 ## Running locally
 
 **Prerequisites:** Node.js, plus Postgres and Redis running locally (for example in Docker).

@@ -55,3 +55,14 @@ test("a token stops working when the account's token version moves on (password 
   assert.equal(await authStatus(signSessionToken("u2", 2)), 401, "signed before the last password change");
   assert.equal(await authStatus(signSessionToken("u_deleted")), 401, "account deleted");
 });
+
+test("an OAuth ticket is not a login token, and expires after a minute", async () => {
+  const { signOAuthTicket, verifyOAuthTicket, OAUTH_TICKET_TTL_SECONDS } = require("../src/lib/authTokens");
+  const ticket = signOAuthTicket("u1");
+  assert.equal(verifyOAuthTicket(ticket).userId, "u1");
+  assert.equal(await authStatus(ticket), 401, "can't be used to call the API");
+  assert.throws(() => verifyOAuthTicket(signSessionToken("u1")), "a login token is not a ticket");
+  const { exp, iat } = jwt.decode(ticket);
+  assert.equal(exp - iat, OAUTH_TICKET_TTL_SECONDS);
+  assert.equal(OAUTH_TICKET_TTL_SECONDS, 60);
+});

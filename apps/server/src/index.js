@@ -18,8 +18,14 @@ const alertsRouter = require("./routes/alerts");
 const optionsRouter = require("./routes/options");
 const runsRouter = require("./routes/runs");
 const { notFoundHandler, jsonErrorHandler } = require("./middleware/errors");
+const securityHeaders = require("./middleware/securityHeaders");
+const { trustProxySetting } = require("./lib/ipLimiter");
 
 const app = express();
+app.disable("x-powered-by");
+// Behind Render's proxy the visitor's address is in X-Forwarded-For; per-IP limits need it.
+app.set("trust proxy", trustProxySetting());
+app.use(securityHeaders());
 
 // Only the Flowline frontend(s) in FRONTEND_URL may call the API from a browser.
 // Requests without an Origin (webhooks, curl, health checks) aren't affected.

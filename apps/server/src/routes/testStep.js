@@ -90,6 +90,13 @@ router.post("/", requireAuth, async (req, res) => {
     } else if (step.type === "AI") {
       const { resolveTemplate } = require("../../../worker/src/conditions");
       const prompt = resolveTemplate(context, step.config?.prompt || step.config?.promptTemplate || "");
+      const { aiRequestBody } = require("../../../worker/src/aiModels");
+      let body;
+      try {
+        body = aiRequestBody(step.config, prompt); // allowed models only, bounded size
+      } catch (err) {
+        return res.json({ status: "ERROR", output: null, error: err.message });
+      }
 
       const aiRes = await fetchWithTimeout("https://openrouter.ai/api/v1/chat/completions", {
         method: "POST",
@@ -97,10 +104,7 @@ router.post("/", requireAuth, async (req, res) => {
           "Content-Type": "application/json",
           Authorization: `Bearer ${process.env.OPENROUTER_API_KEY}`,
         },
-        body: JSON.stringify({
-          model: step.config?.model || "meta-llama/llama-3.1-8b-instruct:free",
-          messages: [{ role: "user", content: prompt }],
-        }),
+        body: JSON.stringify(body),
       });
 
       if (!aiRes.ok) {
