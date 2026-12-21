@@ -130,6 +130,12 @@ model Trigger {
   pollIntervalSec     Int?
 
   lastPollHash        String?
+  // When this trigger started watching (published, turned on, or pointed somewhere new):
+  // its first check runs everything that arrived after this, so nothing created between
+  // publishing and the first check is missed. Null on older triggers (createdAt is used).
+  pollingSince        DateTime?
+  // When a check last finished (shown on the Flow card).
+  lastPolledAt        DateTime?
 
   createdAt           DateTime    @default(now())
 

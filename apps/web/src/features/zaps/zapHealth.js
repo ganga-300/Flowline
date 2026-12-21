@@ -65,3 +65,32 @@ export function lastRunSummary(zap, now = Date.now()) {
     failing: run.status === "FAILED",
   };
 }
+
+/** "every 5 min", "every minute", "every 30 s". */
+export function formatCheckInterval(seconds) {
+  const sec = Math.round(Number(seconds));
+  if (!Number.isFinite(sec) || sec <= 0) return null;
+  if (sec < 60) return `every ${sec} s`;
+  const min = Math.round(sec / 60);
+  return min === 1 ? "every minute" : `every ${min} min`;
+}
+
+/**
+ * The card's line for a Flow whose trigger checks an app on a schedule (GitHub, Gmail, Slack),
+ * so people can see it works on its own: { text, title }, or null (webhook Flows, Flows that are
+ * off). everySeconds: how often checks run (GET /zaps `pollEverySeconds`).
+ */
+export function pollingStatus(zap, everySeconds, now = Date.now()) {
+  const trigger = zap?.trigger;
+  if (!trigger || trigger.type !== "POLLING" || zap.status !== "ENABLED") return null;
+  const app = appName(trigger.config?.provider);
+  const every = formatCheckInterval(everySeconds);
+  // The card already names the app, so the line stays short enough to fit a card.
+  const text = trigger.lastPolledAt
+    ? `Checked ${formatRelativeTime(trigger.lastPolledAt, now)}${every ? ` · ${every}` : ""}`
+    : every ? `First check within ${every.replace("every ", "").replace("minute", "1 min")}` : "First check soon";
+  return {
+    text,
+    title: `Flowline checks ${app} for you${every ? ` ${every}` : ""} and runs this Flow for anything new. Press Run to check right now.`,
+  };
+}

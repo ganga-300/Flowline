@@ -19,7 +19,7 @@ const triggers = () => [
 ];
 let markerUpdates;
 stubModule(path.join(workerSrc, "prismaClient"), {
-  trigger: { findMany: async () => triggers(), update: async ({ data }) => { markerUpdates.push(data); } },
+  trigger: { findMany: async () => triggers(), update: async ({ data }) => { if ("lastPollHash" in data) markerUpdates.push(data); } },
   zapRun: { create: async () => { throw new Error("no runs expected"); } },
 });
 

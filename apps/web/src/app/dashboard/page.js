@@ -14,6 +14,7 @@ import { gettingStartedItems, hasAnyRun } from "@/features/templates/gettingStar
 
 export default function DashboardPage() {
   const [zaps, setZaps] = useState([]);
+  const [pollEverySeconds, setPollEverySeconds] = useState(null); // how often GitHub/Gmail/Slack are checked
   const [isLoading, setIsLoading] = useState(true);
   const [loadError, setLoadError] = useState(null);
   const [runningZapId, setRunningZapId] = useState(null);
@@ -31,9 +32,10 @@ export default function DashboardPage() {
   }, []);
 
   // quiet: refresh in place (e.g. a run's status after Run) without the loading skeleton.
-  const loadZaps = useCallback(async ({ quiet = false } = {}) => {
-    if (!quiet) setIsLoading(true);
-    setLoadError(null);
+  // background: the periodic refresh; a failure keeps what's shown instead of an error.
+  const loadZaps = useCallback(async ({ quiet = false, background = false } = {}) => {
+    if (!quiet && !background) setIsLoading(true);
+    if (!background) setLoadError(null);
     try {
       const res = await authFetch("/zaps");
       const data = await res.json().catch(() => {
@@ -41,7 +43,9 @@ export default function DashboardPage() {
       });
       if (!res.ok) throw new Error(data.error || `Couldn't load your Flows (${res.status})`);
       setZaps(data.zaps || []);
+      if (data.pollEverySeconds) setPollEverySeconds(data.pollEverySeconds);
     } catch (err) {
+      if (background) return;
       setLoadError(err instanceof TypeError ? "Can't reach the Flowline server right now." : err.message || "Failed to load Flows");
     } finally {
       setIsLoading(false);
@@ -61,6 +65,14 @@ export default function DashboardPage() {
     return () => clearTimeout(toastTimer.current);
   }, [loadZaps]);
 
+  // Keep each card's "last checked" and last run current while the dashboard is open.
+  useEffect(() => {
+    const id = setInterval(() => {
+      if (document.visibilityState === "visible" && localStorage.getItem("flowline_token")) loadZaps({ background: true });
+    }, 60_000);
+    return () => clearInterval(id);
+  }, [loadZaps]);
+
   const handleRun = async (zap) => {
     setRunningZapId(zap.id);
     try {
@@ -74,7 +86,8 @@ export default function DashboardPage() {
       // A started run links to its trace, so the result is one click away.
       const href = data.runId ? `/flows/${zap.id}/runs?run=${encodeURIComponent(data.runId)}` : null;
       showToast(data.success === false ? "warning" : "success", data.message || "Flow triggered. Actions are running.", href ? 10000 : 7000, href);
-      if (data.runId) setTimeout(() => loadZaps({ quiet: true }), 3000); // show the run's outcome on the card
+      // Show the run's outcome (after a moment) or the new "last checked" on the card.
+      setTimeout(() => loadZaps({ background: true }), data.runId ? 3000 : 0);
     } catch (err) {
       showToast("danger", err.message || "Failed to run Flow");
     } finally {
@@ -91,6 +104,7 @@ export default function DashboardPage() {
         throw new Error(data.error || "Failed to update Flow status");
       }
       setZaps((prev) => prev.map((z) => (z.id === zap.id ? { ...z, status: nextStatus } : z)));
+      if (nextStatus === "ENABLED") loadZaps({ background: true }); // its checks start over
       showToast(
         "success",
         nextStatus === "ENABLED"
@@ -178,6 +192,7 @@ export default function DashboardPage() {
               <ZapCard
                 key={zap.id}
                 zap={zap}
+                pollEverySeconds={pollEverySeconds}
                 running={runningZapId === zap.id}
                 onRun={handleRun}
                 onToggle={handleToggle}

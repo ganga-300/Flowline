@@ -30,7 +30,7 @@ stubModule(path.join(workerSrc, "prismaClient"), {
     update: async ({ where, data }) => { connectionWrites.push({ id: where.id, ...data }); },
     updateMany: async ({ where, data }) => { connectionWrites.push({ id: where.id, ...data }); return { count: 1 }; },
   },
-  trigger: { update: async ({ data }) => { marker = data.lastPollHash; markerWrites.push(marker); } },
+  trigger: { update: async ({ data }) => { if (!("lastPollHash" in data)) return; /* "last checked" time, not the checkpoint */ marker = data.lastPollHash; markerWrites.push(marker); } },
   zapRun: {
     create: async ({ data }) => {
       if (runs.some((r) => r.idempotencyKey === data.idempotencyKey)) throw Object.assign(new Error("dup"), { code: "P2002" });
@@ -346,4 +346,25 @@ test("a successful poll clears 'needs reconnect' (only when it was set)", async 
 
   await pollSlackTrigger(connectedTrigger("NEEDS_RECONNECT"));
   assert.deepEqual(connectionWrites, [{ id: "c1", status: "OK", lastError: null, lastErrorAt: null }]);
+});
+
+// ── first check after publishing: what arrived between publishing and the first check runs ──
+const tsAgo = (sec) => `${Math.floor(Date.now() / 1000) - sec}.000100`;
+
+test("first check: a message posted right after publishing (before the first check) runs", async () => {
+  channel.push({ type: "message", text: "before", user: "U1", ts: tsAgo(600) });
+  channel.push({ type: "message", text: "after publishing", user: "U1", ts: tsAgo(30) });
+  await pollSlackTrigger({ ...trigger(), pollingSince: new Date(Date.now() - 120_000) });
+  assert.deepEqual(runTexts(), ["after publishing"]);
+  assert.equal(marker, tsAgo(30));
+
+  channel.push({ type: "message", text: "later", user: "U1", ts: tsAgo(0) });
+  await pollSlackTrigger(trigger());
+  assert.deepEqual(runTexts(), ["after publishing", "later"], "no duplicates; later messages run as usual");
+});
+
+test("first check: nothing posted since publishing - nothing runs", async () => {
+  channel.push({ type: "message", text: "before", user: "U1", ts: tsAgo(600) });
+  await pollSlackTrigger({ ...trigger(), pollingSince: new Date(Date.now() - 120_000) });
+  assert.equal(runs.length, 0);
 });

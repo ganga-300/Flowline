@@ -72,10 +72,34 @@ test("GET /zaps: each Flow has its latest run and broken accounts, never tokens 
   assert.equal(lastFindManyArgs.include.runs.take, 1);
 });
 
+test("GET /zaps: says how often app triggers are checked (POLL_CYCLE_MS, else 5 minutes)", async () => {
+  db.listRows = [];
+  const saved = { cycle: process.env.POLL_CYCLE_MS, interval: process.env.POLL_INTERVAL_MS };
+  const every = async () => (await call(route("/", "get"), {})).body.pollEverySeconds;
+  try {
+    delete process.env.POLL_CYCLE_MS;
+    delete process.env.POLL_INTERVAL_MS;
+    assert.equal(await every(), 300);
+    process.env.POLL_INTERVAL_MS = "120000";
+    assert.equal(await every(), 120, "the worker's second setting");
+    process.env.POLL_CYCLE_MS = "60000";
+    assert.equal(await every(), 60, "POLL_CYCLE_MS wins");
+    process.env.POLL_CYCLE_MS = "nonsense";
+    assert.equal(await every(), 300, "an invalid value means the default, as in the worker");
+  } finally {
+    for (const [name, value] of [["POLL_CYCLE_MS", saved.cycle], ["POLL_INTERVAL_MS", saved.interval]]) {
+      if (value === undefined) delete process.env[name]; else process.env[name] = value;
+    }
+  }
+});
+
 test("PATCH: turning a Flow back on resets its polling checkpoint (starts fresh, no replay)", async () => {
   const out = await call(route("/:id", "patch"), { params: { id: "z1" }, body: { status: "ENABLED" } });
   assert.equal(out.status, 200);
-  assert.deepEqual(triggerResets, [{ where: { zapId: "z1", type: "POLLING" }, data: { lastPollHash: null } }]);
+  assert.equal(triggerResets.length, 1);
+  assert.deepEqual(triggerResets[0].where, { zapId: "z1", type: "POLLING" });
+  assert.equal(triggerResets[0].data.lastPollHash, null);
+  assert.ok(triggerResets[0].data.pollingSince instanceof Date, "its first check counts everything from now on");
 });
 
 test("PATCH: renaming, pausing, or 'enabling' a Flow that's already on keeps the checkpoint", async () => {
