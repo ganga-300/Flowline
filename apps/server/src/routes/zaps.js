@@ -33,6 +33,22 @@ function triggerWatchKey(type, config = {}, connectionId = null) {
 const ACCOUNT_ERROR = "One or more selected accounts were not found. Please reselect them in the builder.";
 const TURNED_OFF_ERROR = "This Flow is turned off. Turn it on to run it.";
 
+/**
+ * How often polling triggers are checked, for the Flow cards ("checks every 5 min"). Same
+ * rule as the worker's resolvePollingInterval: the first of POLL_CYCLE_MS, POLL_INTERVAL_MS
+ * that is set (an invalid value means the default), else 5 minutes.
+ */
+function pollEverySeconds(env = process.env) {
+  const DEFAULT_MS = 5 * 60 * 1000;
+  for (const name of ["POLL_CYCLE_MS", "POLL_INTERVAL_MS"]) {
+    const raw = env[name];
+    if (raw === undefined || String(raw).trim() === "") continue;
+    const ms = Number(raw);
+    return Math.round((Number.isFinite(ms) && ms >= 1000 ? ms : DEFAULT_MS) / 1000);
+  }
+  return DEFAULT_MS / 1000;
+}
+
 // GET /zaps - list all Flows, newest first. Each has `lastRun` ({ id, status, createdAt,
 // completedAt } or null) and `brokenConnections` (accounts that need reconnecting).
 router.get("/",requireAuth, async (req, res) => {
@@ -46,7 +62,7 @@ router.get("/",requireAuth, async (req, res) => {
     },
   });
 
-  res.json({ zaps: zaps.map(zapListItem) });
+  res.json({ zaps: zaps.map(zapListItem), pollEverySeconds: pollEverySeconds() });
 });
 
 // GET /zaps/:id - one Flow with trigger and step tree
@@ -114,6 +130,8 @@ router.post("/",requireAuth, async (req, res) => {
             type: trigger.type,
             config: trigger.config || {},
             pollIntervalSec: trigger.pollIntervalSec,
+            // The first check runs everything that arrives from now on (see pollingStart).
+            ...(trigger.type === "POLLING" && { pollingSince: new Date() }),
             ...(webhookToken && { webhookToken }),
             ...((trigger.connectionId || trigger.config?.connectionId) && {
               connectionId: trigger.connectionId || trigger.config?.connectionId,
@@ -173,7 +191,7 @@ router.put("/:id", requireAuth, async (req, res) => {
       config: trigger.config || {},
       pollIntervalSec: trigger.pollIntervalSec ?? null,
       connectionId: trigger.type === "POLLING" ? connectionId : null,
-      ...(watchChanged && { lastPollHash: null }),
+      ...(watchChanged && { lastPollHash: null, pollingSince: new Date(), lastPolledAt: null }),
       ...(trigger.type === "WEBHOOK" && !old?.webhookToken && { webhookToken: crypto.randomBytes(16).toString("hex") }),
     };
 
@@ -227,7 +245,7 @@ router.patch("/:id", requireAuth, async (req, res) => {
     const turningOn = status === "ENABLED" && existingZap.status !== "ENABLED";
     const zap = await prisma.$transaction(async (tx) => {
       if (turningOn) {
-        await tx.trigger.updateMany({ where: { zapId: existingZap.id, type: "POLLING" }, data: { lastPollHash: null } });
+        await tx.trigger.updateMany({ where: { zapId: existingZap.id, type: "POLLING" }, data: { lastPollHash: null, pollingSince: new Date(), lastPolledAt: null } });
       }
       return tx.zap.update({
         where: { id: req.params.id },

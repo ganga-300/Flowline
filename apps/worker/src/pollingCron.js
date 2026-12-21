@@ -5,7 +5,7 @@ const IORedis = require("ioredis");
 const { redisUrl } = require("../../server/src/config");
 const prisma = require("./prismaClient");
 const { createGmailClient, getCurrentHistoryId, listAddedMessageIds, listMessageIds } = require("./integrations/gmail/mailbox");
-const { createGitHubClient, latestIssues, issuesAbove, issueByNumber, scanIssuePages, branchHead, commitsBetween, commitsOnBranch } = require("./integrations/github/repoApi");
+const { createGitHubClient, latestIssues, issuesAbove, issueByNumber, scanIssuePages, branchHead, commitBefore, commitsBetween, commitsOnBranch } = require("./integrations/github/repoApi");
 const {
   githubIssuePayload,
   githubCommitPayload,
@@ -48,9 +48,47 @@ function skipPoll(label, trigger, err) {
   return POLL_SKIPPED;
 }
 
+// The first check of a trigger runs what arrived after it started watching, but never more
+// than a day back: a trigger that sat unchecked for days (worker down) starts from now
+// instead of flooding the user with old items.
+const MAX_FIRST_CHECK_CATCH_UP_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * When a trigger started watching, in ms: set when its Flow is published, turned on, or
+ * pointed somewhere new (pollingSince; older triggers: createdAt). Its first check treats
+ * everything after this as new, so an item created between publishing and that check
+ * (up to one cycle later) still starts a run instead of being taken for history.
+ */
+function pollingStart(trigger, now = Date.now()) {
+  const since = new Date(trigger.pollingSince || trigger.createdAt || now).getTime();
+  if (!Number.isFinite(since) || since > now || since < now - MAX_FIRST_CHECK_CATCH_UP_MS) return now;
+  return since;
+}
+
+/**
+ * The start of a trigger's catch-up window for its first check, or null when there is none
+ * (no recorded start, or it's older than a day): the first check then just marks everything
+ * already there as history, as it always did.
+ */
+function firstCheckWindow(trigger, now = Date.now()) {
+  if (!trigger.pollingSince && !trigger.createdAt) return null;
+  const since = pollingStart(trigger, now);
+  return since < now ? since : null;
+}
+
+/** Records when a check finished (shown on the Flow card). Never throws. */
+async function markChecked(trigger) {
+  try {
+    await prisma.trigger.update({ where: { id: trigger.id }, data: { lastPolledAt: new Date() } });
+  } catch (err) {
+    console.error(`[polling] could not record the check of trigger ${trigger.id}:`, err.message);
+  }
+}
+
 /**
  * Wraps a poller: an auth failure marks the trigger's account "NEEDS_RECONNECT" (and is
- * rethrown); a poll that read the app successfully marks it healthy again.
+ * rethrown); a poll that read the app successfully marks it healthy again and records when
+ * it was checked.
  */
 function trackConnectionHealth(poll) {
   return async (trigger) => {
@@ -61,7 +99,10 @@ function trackConnectionHealth(poll) {
       if (trigger.connection?.id && isAuthFailure(err)) await markConnectionBroken(trigger.connection.id, err);
       throw err;
     }
-    if (result !== POLL_SKIPPED) await markConnectionHealthy(trigger.connection);
+    if (result !== POLL_SKIPPED) {
+      await markConnectionHealthy(trigger.connection);
+      await markChecked(trigger);
+    }
     return result;
   };
 }
@@ -172,11 +213,26 @@ async function lookAheadForIssues(client, repo, highest, byNumber, budget) {
 }
 
 async function pollGitHubIssues(trigger, client, repo) {
-  // First check: start after the highest number (empty repository: n:0, so the first issue
-  // ever opened runs). No runs for anything already in the repo.
+  // First check: everything opened before the trigger started watching is history; anything
+  // opened since (e.g. right after publishing, before this check) is new and runs now.
+  // Empty repository: n:0, so the first issue ever opened runs.
   if (!trigger.lastPollHash) {
+    const since = firstCheckWindow(trigger);
+    const latest = await latestIssues(client, repo);
+    const after = since === null ? [] : latest.filter((item) => new Date(item.created_at).getTime() >= since).map((item) => Number(item.number));
+    if (after.length > 0) {
+      // Issues were opened after the trigger started watching (e.g. right after publishing,
+      // before this first check). Numbers are handed out in order, so history ends just below
+      // the oldest of them; carry on as a normal check from there so they run now.
+      const baseline = Math.min(...after) - 1;
+      console.log(`[polling] GitHub trigger ${trigger.id}: watching since ${new Date(since).toISOString()}; ${after.length} issue(s) opened since then run now`);
+      await advanceMarker(trigger, issueCheckpoint(baseline));
+      return pollGitHubIssues({ ...trigger, lastPollHash: issueCheckpoint(baseline) }, client, repo);
+    }
+    // Nothing new since it started watching: start after the highest number (empty
+    // repository: n:0, so the first issue ever opened runs). No runs for anything already there.
     const byNumber = new Map();
-    for (const item of await latestIssues(client, repo)) byNumber.set(Number(item.number), item);
+    for (const item of latest) byNumber.set(Number(item.number), item);
     const highest = await lookAheadForIssues(client, repo, Math.max(0, ...byNumber.keys()), byNumber, { left: MAX_ISSUE_LOOKUPS });
     console.log(`[polling] GitHub trigger ${trigger.id}: baseline at issue #${highest}`);
     await advanceMarker(trigger, issueCheckpoint(highest));
@@ -328,10 +384,26 @@ async function pollGitHubPushes(trigger, client, repo) {
     }
     return;
   }
-  if (!trigger.lastPollHash) {
+  const since = trigger.lastPollHash ? null : firstCheckWindow(trigger);
+  if (!trigger.lastPollHash && since === null) {
     console.log(`[polling] GitHub trigger ${trigger.id}: baseline at commit ${head.sha.slice(0, 7)}`);
     await advanceMarker(trigger, pushCheckpoint(head.sha, startedAt));
     return;
+  }
+  if (!trigger.lastPollHash) {
+    // First check: commits pushed before the trigger started watching are history; the newest
+    // of those is the starting point, and anything pushed since runs in this same check.
+    const base = await commitBefore(client, repo, new Date(since).toISOString());
+    if (!base) {
+      // Every commit is newer (a brand-new repository): treat it as a first push.
+      await advanceMarker(trigger, "empty");
+      return pollGitHubPushes({ ...trigger, lastPollHash: "empty" }, client, repo);
+    }
+    console.log(`[polling] GitHub trigger ${trigger.id}: watching since ${new Date(since).toISOString()}, history up to commit ${base.sha.slice(0, 7)}`);
+    const checkpoint = pushCheckpoint(base.sha, since);
+    await advanceMarker(trigger, checkpoint);
+    if (base.sha === head.sha) return;
+    return pollGitHubPushes({ ...trigger, lastPollHash: checkpoint }, client, repo);
   }
 
   let commits;
@@ -422,11 +494,19 @@ async function pollGmail(trigger) {
   const startedAt = Date.now();
 
   try {
-    // First check (also an empty inbox): start at the mailbox's current position.
+    // First check: emails that arrived after the trigger started watching run now (found by
+    // search), then the checkpoint is the mailbox's current position.
     if (!trigger.lastPollHash) {
-      const historyId = await getCurrentHistoryId(gmail);
-      console.log(`[polling] Gmail trigger ${trigger.id}: baseline at history ${historyId}`);
-      await advanceMarker(trigger, gmailCheckpoint(historyId, startedAt));
+      const since = firstCheckWindow(trigger, startedAt);
+      if (since === null) {
+        // No catch-up window: start at the mailbox's current position (also an empty inbox).
+        const historyId = await getCurrentHistoryId(gmail);
+        console.log(`[polling] Gmail trigger ${trigger.id}: baseline at history ${historyId}`);
+        await advanceMarker(trigger, gmailCheckpoint(historyId, startedAt));
+        return;
+      }
+      console.log(`[polling] Gmail trigger ${trigger.id}: watching since ${new Date(since).toISOString()}`);
+      await catchUpGmailBySearch(trigger, gmail, query, Math.floor(since / 1000), startedAt);
       return;
     }
 
@@ -535,22 +615,32 @@ async function pollSlack(trigger) {
   }
 
   // The marker (lastPollHash) is the ts of the newest message already handled.
-  // First check: start after the newest message in the channel (any kind, so a channel
-  // with only join notices still gets a starting point). Empty channel: start a minute
-  // before this check, so the very first message ever posted is not mistaken for history.
+  // First check: messages posted before the trigger started watching are history; the marker
+  // starts at that moment, and messages posted since (before this check) run right away.
   if (!trigger.lastPollHash) {
-    const checkStartedAt = Date.now();
-    let latest;
-    try {
-      latest = await fetchChannelHistory(accessToken, channelId);
-    } catch (err) {
-      return skipPoll("Slack", trigger, err);
+    const since = firstCheckWindow(trigger);
+    if (since !== null) {
+      const baseline = slackTsFromMs(since);
+      console.log(`[polling] Slack trigger ${trigger.id}: watching since ts ${baseline}`);
+      await advanceMarker(trigger, baseline);
+      trigger = { ...trigger, lastPollHash: baseline };
+    } else {
+      // No catch-up window: start after the newest message in the channel (any kind, so a
+      // channel with only join notices still gets a starting point). Empty channel: a minute
+      // before this check, so the very first message ever posted isn't taken for history.
+      const checkStartedAt = Date.now();
+      let latest;
+      try {
+        latest = await fetchChannelHistory(accessToken, channelId);
+      } catch (err) {
+        return skipPoll("Slack", trigger, err);
+      }
+      const newest = latest.map((m) => m.ts).filter(Boolean).sort(compareSlackTs).at(-1);
+      const baseline = newest || slackTsFromMs(checkStartedAt - 60_000);
+      console.log(`[polling] Slack trigger ${trigger.id}: baseline at ts ${baseline}`);
+      await advanceMarker(trigger, baseline);
+      return;
     }
-    const newest = latest.map((m) => m.ts).filter(Boolean).sort(compareSlackTs).at(-1);
-    const baseline = newest || slackTsFromMs(checkStartedAt - 60_000);
-    console.log(`[polling] Slack trigger ${trigger.id}: baseline at ts ${baseline}`);
-    await advanceMarker(trigger, baseline);
-    return;
   }
 
   // Every message after the marker, across pages. Joins public channels automatically on
@@ -864,6 +954,8 @@ if (require.main === module) {
 
 module.exports = {
   runPollingCycle,
+  pollingStart,
+  firstCheckWindow,
   createPollClaim,
   forEachConcurrently,
   pollConcurrency,

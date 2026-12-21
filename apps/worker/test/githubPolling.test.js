@@ -31,7 +31,7 @@ stubModule(path.join(workerSrc, "prismaClient"), {
     update: async ({ where, data }) => { connectionWrites.push({ id: where.id, ...data }); },
     updateMany: async ({ where, data }) => { connectionWrites.push({ id: where.id, ...data }); return { count: 1 }; },
   },
-  trigger: { update: async ({ data }) => { marker = data.lastPollHash; markerWrites.push(marker); } },
+  trigger: { update: async ({ data }) => { if ("lastPolledAt" in data) { checkedWrites.push(data.lastPolledAt); return; } marker = data.lastPollHash; markerWrites.push(marker); } },
   zapRun: {
     create: async ({ data }) => {
       if (runs.some((r) => r.idempotencyKey === data.idempotencyKey)) throw Object.assign(new Error("dup"), { code: "P2002" });
@@ -137,8 +137,10 @@ global.fetch = async (url) => {
     if (!gh.head) return respond(409, { message: "Git Repository is empty." });
     const from = u.searchParams.get("sha") || gh.head;
     const since = u.searchParams.get("since");
+    const until = u.searchParams.get("until");
     const list = [...ancestors(from)].map((s) => gh.commits.get(s))
       .filter((c) => !since || c.commit.author.date >= since)
+      .filter((c) => !until || c.commit.author.date <= until)
       .sort((a, b) => b.seq - a.seq)
       .map(publicCommit);
     const { slice, link } = paginate(list, u);
@@ -162,6 +164,7 @@ global.fetch = async (url) => {
 const { pollGitHubTrigger } = require("../src/pollingCron");
 const { MAX_PAGES, PER_PAGE } = require("../src/integrations/github/repoApi");
 
+let checkedWrites = [];
 const trigger = (event) => ({ id: "t1", zapId: "z1", lastPollHash: marker, connection: { accessToken: "gh-token" }, config: { provider: "github", event, repo: "o/r" } });
 const pollIssues = () => pollGitHubTrigger(trigger("new_issue"));
 const pollPushes = () => pollGitHubTrigger(trigger("new_push"));
@@ -807,4 +810,65 @@ test("health: a failed poll never clears 'needs reconnect'", async () => {
   failRequest = () => 502;
   await connectedIssues("NEEDS_RECONNECT");
   assert.equal(connectionWrites.length, 0);
+});
+
+// ── first check after publishing: what arrived between publishing and the first check runs ──
+const agoIso = (sec) => new Date(Date.now() - sec * 1000).toISOString();
+const publishedAgo = (sec) => new Date(Date.now() - sec * 1000);
+
+test("first check: an issue opened right after publishing (before the first check) runs", async () => {
+  for (let i = 0; i < 3; i++) openIssue({ title: `old ${i + 1}`, createdAt: agoIso(600) });
+  openIssue({ title: "opened after publishing", createdAt: agoIso(60) });
+  await pollGitHubTrigger({ ...trigger("new_issue"), pollingSince: publishedAgo(120) });
+  assert.deepEqual(issueTitles(), ["opened after publishing"], "only what came after publishing runs");
+  assert.equal(marker, "n:4");
+
+  openIssue({ title: "later" });
+  await pollIssues();
+  assert.deepEqual(issueTitles(), ["opened after publishing", "later"], "no duplicates; later issues run as usual");
+});
+
+test("first check: nothing opened since publishing - nothing runs, the next issue does", async () => {
+  for (let i = 0; i < 3; i++) openIssue({ createdAt: agoIso(600) });
+  await pollGitHubTrigger({ ...trigger("new_issue"), pollingSince: publishedAgo(120) });
+  assert.equal(runs.length, 0);
+  assert.equal(marker, "n:3");
+  openIssue({ title: "first new one" });
+  await pollIssues();
+  assert.deepEqual(issueTitles(), ["first new one"]);
+});
+
+test("first check: a trigger published more than a day ago (worker was down) doesn't replay a day of issues", async () => {
+  openIssue({ title: "two days old", createdAt: agoIso(2 * 86400) });
+  openIssue({ title: "yesterday", createdAt: agoIso(86400 / 2) });
+  await pollGitHubTrigger({ ...trigger("new_issue"), pollingSince: publishedAgo(3 * 86400) });
+  assert.equal(runs.length, 0);
+  assert.equal(marker, "n:2");
+});
+
+test("first check: commits pushed right after publishing run; earlier ones don't", async () => {
+  push(3, { ageSec: 600 });
+  const [after1, after2] = push(2, { ageSec: 30 });
+  await pollGitHubTrigger({ ...trigger("new_push"), pollingSince: publishedAgo(120) });
+  assert.deepEqual(commitShas(), [after1, after2]);
+  assert.equal(markerSha(), after2);
+});
+
+test("first check: nothing pushed since publishing - nothing runs, the checkpoint is the head", async () => {
+  const [, , head] = push(3, { ageSec: 600 });
+  await pollGitHubTrigger({ ...trigger("new_push"), pollingSince: publishedAgo(120) });
+  assert.equal(runs.length, 0);
+  assert.equal(markerSha(), head);
+});
+
+test("each successful check records when it ran (the Flow card's \"last checked\"); a failed one doesn't", async () => {
+  checkedWrites = [];
+  openIssue();
+  await pollIssues();
+  assert.equal(checkedWrites.length, 1);
+  assert.ok(checkedWrites[0] instanceof Date && Date.now() - checkedWrites[0].getTime() < 5000);
+
+  failRequest = () => 500;
+  await pollIssues();
+  assert.equal(checkedWrites.length, 1, "a check GitHub refused is not shown as checked");
 });

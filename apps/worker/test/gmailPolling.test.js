@@ -28,7 +28,7 @@ stubModule("ioredis", class {});
 
 let marker, markerWrites, runs, savedTokens, healthWrites;
 stubModule(path.join(workerSrc, "prismaClient"), {
-  trigger: { update: async ({ data }) => { marker = data.lastPollHash; markerWrites.push(marker); } },
+  trigger: { update: async ({ data }) => { if (!("lastPollHash" in data)) return; /* "last checked" time, not the checkpoint */ marker = data.lastPollHash; markerWrites.push(marker); } },
   connection: {
     update: async ({ where, data }) => {
       if ("accessToken" in data) savedTokens.push(data.accessToken);
@@ -414,4 +414,23 @@ test("a successful poll clears 'needs reconnect'", async () => {
   t.connection.status = "NEEDS_RECONNECT";
   await pollGmailTrigger(t);
   assert.deepEqual(healthWrites, [{ id: "c1", status: "OK", lastError: null, lastErrorAt: null }]);
+});
+
+// ── first check after publishing: what arrived between publishing and the first check runs ──
+test("first check: an email received right after publishing (before the first check) runs", async () => {
+  inbox(5, { ageSec: 3600 });
+  receive({ subject: "after publishing", ageSec: 30 });
+  await pollGmailTrigger({ ...trigger(""), pollingSince: new Date(Date.now() - 120_000) });
+  assert.deepEqual(subjects(), ["after publishing"]);
+  assert.equal(historyIdOf(marker), "1006");
+
+  receive({ subject: "later" });
+  await pollGmailTrigger(trigger(""));
+  assert.deepEqual(subjects(), ["after publishing", "later"], "no duplicates; later emails run as usual");
+});
+
+test("first check: a trigger published more than a day ago doesn't replay old email", async () => {
+  receive({ subject: "yesterday", ageSec: 43_200 });
+  await pollGmailTrigger({ ...trigger(""), pollingSince: new Date(Date.now() - 3 * 86_400_000) });
+  assert.equal(runs.length, 0);
 });

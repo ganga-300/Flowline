@@ -138,6 +138,17 @@ async function scanIssuePages(client, repo, onPage) {
 }
 
 /** The commit at the head of the default branch, or null for an empty repository. */
+/** The newest commit on the default branch made before `isoTime`, or null (none, or empty repo). */
+async function commitBefore(client, repo, isoTime) {
+  try {
+    const { data } = await client.get(`/repos/${repo}/commits?per_page=1&until=${encodeURIComponent(isoTime)}`);
+    return Array.isArray(data) && data[0] ? data[0] : null;
+  } catch (err) {
+    if (err.status === 409) return null; // "Git Repository is empty."
+    throw err;
+  }
+}
+
 async function branchHead(client, repo) {
   try {
     const { data } = await client.get(`/repos/${repo}/commits?per_page=1`);
@@ -180,4 +191,4 @@ async function commitsOnBranch(client, repo, head, { since } = {}) {
   return commits;
 }
 
-module.exports = { createGitHubClient, latestIssues, issuesAbove, issueByNumber, scanIssuePages, branchHead, commitsBetween, commitsOnBranch, PER_PAGE, MAX_PAGES };
+module.exports = { createGitHubClient, latestIssues, issuesAbove, issueByNumber, scanIssuePages, branchHead, commitBefore, commitsBetween, commitsOnBranch, PER_PAGE, MAX_PAGES };

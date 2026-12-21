@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
-  accountName, accountsNeedingReconnect, lastRunSummary, reconnectBanner, reconnectHref, zapReconnectWarning,
+  accountName, accountsNeedingReconnect, formatCheckInterval, lastRunSummary, pollingStatus, reconnectBanner, reconnectHref, zapReconnectWarning,
 } from "../src/features/zaps/zapHealth.js";
 
 const slack = { connectionId: "c1", app: "slack", account: "Acme", lastError: "token_revoked" };
@@ -53,4 +53,25 @@ test("last run: status, when, a link to that run, and whether the Flow is failin
   assert.equal(lastRunSummary({ id: "z1", lastRun: { id: "r2", status: "SUCCESS", createdAt: "2026-11-18T11:59:50Z" } }, now).failing, false);
   assert.equal(lastRunSummary({ id: "z1", lastRun: null }), null);
   assert.equal(lastRunSummary({ id: "z1" }), null);
+});
+
+test("polling Flows say how often they check and when they last did", () => {
+  const now = Date.parse("2026-12-21T12:00:00Z");
+  const zap = (trigger, status = "ENABLED") => ({ id: "z", status, trigger });
+  const github = { type: "POLLING", config: { provider: "github" }, lastPolledAt: "2026-12-21T11:58:00Z" };
+
+  assert.equal(pollingStatus(zap(github), 300, now).text, "Checked 2 min ago · every 5 min");
+  assert.equal(pollingStatus(zap(github), 300, now).title, "Flowline checks GitHub for you every 5 min and runs this Flow for anything new. Press Run to check right now.");
+  assert.equal(pollingStatus(zap({ ...github, lastPolledAt: null }), 300, now).text, "First check within 5 min");
+  assert.equal(pollingStatus(zap({ ...github, lastPolledAt: null }), 60, now).text, "First check within 1 min");
+  assert.equal(pollingStatus(zap({ ...github, config: { provider: "gmail" } }), undefined, now).text, "Checked 2 min ago");
+  assert.equal(pollingStatus(zap(github, "DISABLED"), 300, now), null, "a Flow that's off checks nothing");
+  assert.equal(pollingStatus(zap({ type: "WEBHOOK", config: {} }), 300, now), null, "webhooks arrive on their own");
+});
+
+test("check intervals read naturally", () => {
+  assert.equal(formatCheckInterval(300), "every 5 min");
+  assert.equal(formatCheckInterval(60), "every minute");
+  assert.equal(formatCheckInterval(30), "every 30 s");
+  assert.equal(formatCheckInterval(undefined), null);
 });

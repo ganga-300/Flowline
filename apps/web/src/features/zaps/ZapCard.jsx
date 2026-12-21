@@ -1,20 +1,21 @@
 "use client";
 
 import Link from "next/link";
-import { AlertTriangle, History, Pencil, Play, Trash2 } from "lucide-react";
+import { AlertTriangle, History, Pencil, Play, RefreshCw, Trash2 } from "lucide-react";
 import { Badge, Button, Card, Switch } from "@/components/ui";
 import { AppIcon } from "@/components/icons/AppIcon";
 import { cn } from "@/lib/cn";
 import { describeTrigger } from "./describeTrigger";
-import { lastRunSummary, reconnectHref, zapReconnectWarning } from "./zapHealth";
+import { lastRunSummary, pollingStatus, reconnectHref, zapReconnectWarning } from "./zapHealth";
 
 /** One Flow on the dashboard: what it watches, on/off, and its actions. */
-export function ZapCard({ zap, running, onRun, onToggle, onDelete }) {
+export function ZapCard({ zap, pollEverySeconds, running, onRun, onToggle, onDelete }) {
   const trigger = describeTrigger(zap.trigger);
   const enabled = zap.status === "ENABLED";
   const name = zap.zapName || zap.name || "Untitled Flow";
   const lastRun = lastRunSummary(zap);
   const warning = zapReconnectWarning(zap);
+  const checks = pollingStatus(zap, pollEverySeconds);
 
   return (
     <Card interactive className={cn("flex flex-col", (warning || (enabled && lastRun?.failing)) && "border-warning/40")}>
@@ -45,6 +46,12 @@ export function ZapCard({ zap, running, onRun, onToggle, onDelete }) {
             <span>No runs yet</span>
           )}
         </p>
+        {checks && (
+          <p className="mt-1.5 flex items-center gap-1.5 text-xs text-ink-faint" title={checks.title}>
+            <RefreshCw className="size-3 shrink-0" aria-hidden="true" />
+            <span className="truncate">{checks.text}</span>
+          </p>
+        )}
 
         {warning && (
           <div className="mt-3 flex gap-2 rounded-control border border-warning/30 bg-warning-soft px-3 py-2 text-xs text-ink">
