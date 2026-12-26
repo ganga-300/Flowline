@@ -6,6 +6,7 @@ import { Menu, X } from "lucide-react";
 import { cn } from "@/lib/cn";
 import { Button } from "@/components/ui";
 import { Logo } from "@/components/layout";
+import { useSignedIn } from "@/lib/useSignedIn";
 
 const LINKS = [
   { href: "#how-it-works", label: "How it works" },
@@ -18,6 +19,7 @@ const LINKS = [
 export function MarketingNav() {
   const [scrolled, setScrolled] = useState(false);
   const [open, setOpen] = useState(false);
+  const signedIn = useSignedIn();
 
   useEffect(() => {
     const onScroll = () => setScrolled(window.scrollY > 12);
@@ -38,8 +40,14 @@ export function MarketingNav() {
           ))}
         </nav>
         <div className="hidden items-center gap-2 md:flex">
-          <Link href="/login" className="px-3 text-sm font-medium text-ink-muted hover:text-ink">Log in</Link>
-          <Button href="/signup" size="sm">Get started</Button>
+          {signedIn ? (
+            <Button href="/dashboard" size="sm">Dashboard</Button>
+          ) : (
+            <>
+              <Link href="/login" className="px-3 text-sm font-medium text-ink-muted hover:text-ink">Log in</Link>
+              <Button href="/signup" size="sm">Get started</Button>
+            </>
+          )}
         </div>
         <button type="button" className="rounded-md p-2 text-ink md:hidden cursor-pointer" aria-label={open ? "Close menu" : "Open menu"} onClick={() => setOpen(!open)}>
           {open ? <X className="size-5" /> : <Menu className="size-5" />}
@@ -53,8 +61,14 @@ export function MarketingNav() {
             ))}
           </nav>
           <div className="mt-3 flex gap-2">
-            <Button href="/login" variant="outline" className="flex-1">Log in</Button>
-            <Button href="/signup" className="flex-1">Get started</Button>
+            {signedIn ? (
+              <Button href="/dashboard" className="flex-1">Dashboard</Button>
+            ) : (
+              <>
+                <Button href="/login" variant="outline" className="flex-1">Log in</Button>
+                <Button href="/signup" className="flex-1">Get started</Button>
+              </>
+            )}
           </div>
         </div>
       )}

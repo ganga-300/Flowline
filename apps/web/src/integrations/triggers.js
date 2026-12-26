@@ -14,7 +14,7 @@ export const triggerProviders = [
         id: "catch_hook",
         name: "Catch Webhook Event",
         type: "WEBHOOK",
-        description: "Triggers when any HTTP POST request is received at your unique URL",
+        description: "Triggers when your unique URL receives a request (POST, PUT, PATCH, or GET with a query)",
       },
     ],
   },

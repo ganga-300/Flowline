@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { cn } from "@/lib/cn";
+import { LinkPending } from "./LinkPending";
 import { Spinner } from "./Spinner";
 
 const variants = {
@@ -17,7 +18,8 @@ const sizes = {
 };
 
 /**
- * Button or link styled as a button.
+ * Button or link styled as a button. `loading` shows a spinner; a link shows one by itself
+ * from the click until its page has loaded.
  * <Button>Save</Button> · <Button href="/flows/new" variant="primary">Create</Button>
  */
 export function Button({
@@ -40,24 +42,20 @@ export function Button({
     sizes[size],
     className
   );
-  const content = (
-    <>
-      {loading ? <Spinner className="size-4" /> : leftIcon}
-      {children}
-      {!loading && rightIcon}
-    </>
-  );
-
   if (href) {
     return (
       <Link href={href} className={classes} {...props}>
-        {content}
+        <LinkPending idle={loading ? <Spinner className="size-4" /> : leftIcon} />
+        {children}
+        {!loading && rightIcon}
       </Link>
     );
   }
   return (
     <button type="button" className={classes} disabled={disabled || loading} {...props}>
-      {content}
+      {loading ? <Spinner className="size-4" /> : leftIcon}
+      {children}
+      {!loading && rightIcon}
     </button>
   );
 }

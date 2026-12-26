@@ -32,7 +32,9 @@ export function ZapBuilder() {
   const [renamingId, setRenamingId] = useState(null);
   const [pendingDelete, setPendingDelete] = useState(null); // a step with steps inside it
   const [undo, setUndo] = useState(null); // { steps, label } to put back after a delete
-  const [leaving, setLeaving] = useState(false);
+  const [leaving, setLeaving] = useState(false); // the draft couldn't be saved: ask before leaving
+  const [discarding, setDiscarding] = useState(false);
+  const [isDiscarding, setIsDiscarding] = useState(false);
   const [nameInput, setNameInput] = useState("");
 
   useEffect(() => {
@@ -67,16 +69,17 @@ export function ZapBuilder() {
 
   // Editing a Flow that doesn't exist (deleted, or a bad link) or couldn't be loaded.
   if (builder.loadError) {
-    const { notFound, message } = builder.loadError;
+    const { notFound, isDraft, message } = builder.loadError;
+    const thing = isDraft ? "draft" : "Flow";
     return (
       <div className="flex min-h-screen flex-col items-center justify-center gap-4 bg-canvas px-6 text-center">
         <span className="flex size-12 items-center justify-center rounded-full bg-subtle text-ink-muted">
           <FileQuestion className="size-6" />
         </span>
         <div className="space-y-1">
-          <h1 className="text-lg font-semibold text-ink">{notFound ? "This Flow doesn't exist" : "Couldn't load this Flow"}</h1>
+          <h1 className="text-lg font-semibold text-ink">{notFound ? `This ${thing} doesn't exist` : `Couldn't load this ${thing}`}</h1>
           <p className="max-w-sm text-sm text-ink-muted">
-            {notFound ? "It may have been deleted, or the link is wrong." : message}
+            {notFound ? isDraft ? "It may have been published or deleted." : "It may have been deleted, or the link is wrong." : message}
           </p>
         </div>
         <div className="flex gap-2">
@@ -96,7 +99,14 @@ export function ZapBuilder() {
     setPendingDelete(null);
   };
 
-  const leave = () => (builder.isDirty ? setLeaving(true) : router.push("/dashboard"));
+  // Changes are kept as a draft, so leaving only asks when that draft couldn't be saved.
+  const leave = async () => ((await builder.saveNow()) ? router.push("/dashboard") : setLeaving(true));
+  const discard = async () => {
+    setIsDiscarding(true);
+    await builder.discardDraft();
+    setIsDiscarding(false);
+    setDiscarding(false);
+  };
 
   const ctx = { builder, registry, numbers, renamingId, setRenamingId, onDelete: deleteStep };
   const triggerCard = describeTriggerCard(trigger);
@@ -109,10 +119,12 @@ export function ZapBuilder() {
         zapName={builder.zapName}
         onRename={builder.setZapName}
         isEditing={builder.isEditing}
-        isDirty={builder.isDirty}
+        saveState={builder.saveState}
+        hasDraft={builder.hasDraft}
         isPublishing={builder.isPublishing}
         onPublish={() => builder.publish()}
         onLeave={leave}
+        onDiscard={() => setDiscarding(true)}
       />
 
       <main className="flex-1 overflow-x-auto bg-[radial-gradient(var(--color-line)_1px,transparent_1px)] [background-size:20px_20px]">
@@ -165,11 +177,24 @@ export function ZapBuilder() {
         open={leaving}
         onClose={() => setLeaving(false)}
         title="Leave without saving?"
-        description={builder.isEditing ? "Your changes to this Flow haven't been saved." : "This Flow hasn't been published yet, so it will be lost."}
+        description="Your latest changes couldn't be saved as a draft (the server can't be reached), so they will be lost."
         footer={
           <>
             <Button variant="secondary" onClick={() => setLeaving(false)}>Keep editing</Button>
-            <Button variant="danger" onClick={() => router.push("/dashboard")}>Discard changes</Button>
+            <Button variant="danger" onClick={() => router.push("/dashboard")}>Leave anyway</Button>
+          </>
+        }
+      />
+
+      <Modal
+        open={discarding}
+        onClose={() => !isDiscarding && setDiscarding(false)}
+        title={builder.isEditing ? "Discard your changes?" : "Delete this draft?"}
+        description={builder.isEditing ? "The Flow goes back to its published version. This can't be undone." : "This Flow was never published, so nothing of it is kept. This can't be undone."}
+        footer={
+          <>
+            <Button variant="secondary" onClick={() => setDiscarding(false)} disabled={isDiscarding}>Keep editing</Button>
+            <Button variant="danger" onClick={discard} loading={isDiscarding}>{builder.isEditing ? "Discard changes" : "Delete draft"}</Button>
           </>
         }
       />

@@ -1,20 +1,22 @@
 "use client";
 
 import { useState } from "react";
-import { ArrowLeft, Check, Pencil } from "lucide-react";
+import { ArrowLeft, Check, CloudAlert, Loader2, Pencil } from "lucide-react";
 import { Badge, Button } from "@/components/ui";
+import { Logo } from "@/components/layout/Logo";
 import { cn } from "@/lib/cn";
 
 /**
- * Top bar: back, editable Flow name, whether there are unsaved changes, and Publish / Save
- * changes. onLeave: Back and Cancel (asks first when there are unsaved changes).
+ * Top bar: back, editable Flow name, whether the draft is saved, Discard, and Publish.
+ * Changes save as a draft by themselves; what's live only changes on Publish.
  */
-export function BuilderHeader({ zapName, onRename, isEditing, isDirty, isPublishing, onPublish, onLeave }) {
+export function BuilderHeader({ zapName, onRename, isEditing, saveState, hasDraft, isPublishing, onPublish, onLeave, onDiscard }) {
   const [editingName, setEditingName] = useState(false);
 
   return (
     <header className="sticky top-0 z-30 border-b border-line bg-surface/90 backdrop-blur">
       <div className="flex h-16 items-center gap-3 px-4 sm:px-6">
+        <Logo showWordmark={false} />
         <button type="button" onClick={onLeave} aria-label="Back to Flows" className="rounded-control p-2 text-ink-muted hover:bg-subtle hover:text-ink cursor-pointer">
           <ArrowLeft className="size-4" />
         </button>
@@ -43,21 +45,35 @@ export function BuilderHeader({ zapName, onRename, isEditing, isDirty, isPublish
             </button>
           )}
           <Badge tone={isEditing ? "neutral" : "primary"} className="shrink-0 max-sm:hidden">{isEditing ? "Editing" : "Draft"}</Badge>
-          <span
-            aria-live="polite"
-            className={cn("hidden shrink-0 items-center gap-1.5 text-xs md:inline-flex", isDirty ? "text-warning" : "text-ink-faint")}
-          >
-            {isDirty ? (
-              <><span className="size-1.5 rounded-full bg-warning" />Unsaved changes</>
-            ) : (
-              isEditing && <><Check className="size-3.5" />All changes saved</>
-            )}
-          </span>
+          <SaveStatus state={saveState} hasDraft={hasDraft} isEditing={isEditing} />
         </div>
 
-        <Button variant="ghost" onClick={onLeave} className="max-sm:hidden">Cancel</Button>
-        <Button onClick={onPublish} loading={isPublishing}>{isEditing ? "Save changes" : "Publish"}</Button>
+        {hasDraft && (
+          <Button variant="ghost" onClick={onDiscard} disabled={isPublishing} className="max-sm:hidden">
+            {isEditing ? "Discard changes" : "Delete draft"}
+          </Button>
+        )}
+        <Button onClick={onPublish} loading={isPublishing}>{isEditing ? "Publish changes" : "Publish"}</Button>
       </div>
     </header>
+  );
+}
+
+function SaveStatus({ state, hasDraft, isEditing }) {
+  const status =
+    state === "error" ? { icon: CloudAlert, text: "Not saved. Trying again…", tone: "text-danger" } :
+    state === "pending" || state === "saving" ? { icon: Loader2, text: "Saving draft…", spin: true } :
+    hasDraft ? { icon: Check, text: isEditing ? "Draft saved, not live yet" : "Draft saved" } :
+    isEditing ? { icon: Check, text: "Published" } : null;
+  const Icon = status?.icon;
+  return (
+    <span aria-live="polite" className={cn("inline-flex shrink-0 items-center gap-1.5 text-xs", status?.tone || "text-ink-faint")}>
+      {status && (
+        <>
+          <Icon className={cn("size-3.5", status.spin && "animate-spin")} aria-hidden="true" />
+          <span className="max-md:sr-only">{status.text}</span>
+        </>
+      )}
+    </span>
   );
 }

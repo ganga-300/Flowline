@@ -1,13 +1,15 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Eye, EyeOff } from "lucide-react";
-import { API_BASE_URL } from "@/lib/api";
-import { trackedFetch } from "@/lib/serverWaking";
+import { signInErrorMessage } from "@/lib/signIn";
 import { Alert, Button, Field, Input } from "@/components/ui";
-import { RedirectIfSignedIn } from "@/components/marketing/RedirectIfSignedIn";
+import { RedirectIfSignedIn } from "./RedirectIfSignedIn";
+import { ProviderButtons } from "./ProviderButtons";
+import { CheckYourEmail } from "./ConfirmEmail";
+import { post } from "./authApi";
 
 const COPY = {
   login: {
@@ -15,7 +17,6 @@ const COPY = {
     subtitle: "Log in to your automations.",
     submit: "Log in",
     submitting: "Logging in...",
-    fallbackError: "Failed to log in. Please check your credentials.",
     switchText: "Don't have an account?",
     switchLink: { href: "/signup", label: "Sign up" },
   },
@@ -24,13 +25,15 @@ const COPY = {
     subtitle: "Connect GitHub, Slack and Gmail and build your first Flow.",
     submit: "Create account",
     submitting: "Creating account...",
-    fallbackError: "Failed to create account. Please try again.",
     switchText: "Already have an account?",
     switchLink: { href: "/login", label: "Log in" },
   },
 };
 
-/** Shared login/signup form. mode: "login" | "signup" (also the API path: /auth/<mode>). */
+/**
+ * Shared login/signup form. mode: "login" | "signup" (also the API path: /auth/<mode>).
+ * Signing up doesn't sign in: the account is created by the link in the email.
+ */
 export function AuthForm({ mode }) {
   const copy = COPY[mode];
   const router = useRouter();
@@ -40,32 +43,53 @@ export function AuthForm({ mode }) {
   const [error, setError] = useState(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
+  const [confirmEmail, setConfirmEmail] = useState(null); // the address a confirm link was sent to
+  const [canResend, setCanResend] = useState(false); // logging in to a signup that isn't confirmed
+
+  // Back from Google, GitHub or Slack without signing in: /login?signin_error=...
+  useEffect(() => {
+    const message = signInErrorMessage(window.location.search);
+    if (!message) return;
+    queueMicrotask(() => setError(message));
+    window.history.replaceState(null, "", window.location.pathname);
+  }, []);
+
   const handleSubmit = async (e) => {
     e.preventDefault();
     setError(null);
+    setCanResend(false);
     setIsSubmitting(true);
     try {
-      const res = await trackedFetch(`${API_BASE_URL}/auth/${mode}`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email, password }),
-      });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        throw new Error(data.error || `${copy.submit} failed with status ${res.status}`);
-      }
-      if (!data.token) {
-        throw new Error("No authentication token returned by server");
+      const data = await post(`/auth/${mode}`, { email, password });
+      if (data.confirmationSent) {
+        setConfirmEmail(data.email);
+        setIsSubmitting(false);
+        return;
       }
       localStorage.setItem("flowline_token", data.token);
-      router.push("/dashboard");
+      router.push("/dashboard"); // the button keeps loading until the page changes
     } catch (err) {
-      // fetch() throws a TypeError when the server can't be reached at all.
-      setError(err instanceof TypeError ? "Can't reach the Flowline server right now. Please try again in a moment." : err.message || copy.fallbackError);
+      setError(err.message);
+      setCanResend(err.code === "email_unconfirmed");
+      setIsSubmitting(false);
+    }
+  };
+
+  const resend = async () => {
+    setError(null);
+    setCanResend(false);
+    setIsSubmitting(true);
+    try {
+      await post("/auth/resend-verification", { email });
+      setConfirmEmail(email.trim());
+    } catch (err) {
+      setError(err.message);
     } finally {
       setIsSubmitting(false);
     }
   };
+
+  if (confirmEmail) return <CheckYourEmail email={confirmEmail} onChangeEmail={() => setConfirmEmail(null)} />;
 
   return (
     <>
@@ -75,8 +99,15 @@ export function AuthForm({ mode }) {
         <p className="mt-2 text-sm text-ink-muted">{copy.subtitle}</p>
       </div>
 
-      <form onSubmit={handleSubmit} className="mt-8 space-y-4">
-        {error && <Alert tone="danger" onDismiss={() => setError(null)}>{error}</Alert>}
+      <ProviderButtons onError={setError} />
+
+      <form onSubmit={handleSubmit} className="mt-6 space-y-4">
+        {error && (
+          <Alert tone="danger" onDismiss={() => setError(null)}>
+            {error}{" "}
+            {canResend && <button type="button" onClick={resend} className="font-medium text-primary underline underline-offset-2 cursor-pointer">Send a new link</button>}
+          </Alert>
+        )}
 
         <Field label="Email" htmlFor="email">
           <Input

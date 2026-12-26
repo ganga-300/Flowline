@@ -4,6 +4,7 @@ const { signOAuthState, verifyOAuthState, safeReturnUrl } = require("../../lib/a
 const router = express.Router();
 const prisma = require("../../prismaClient");
 const { allowedOrigins } = require("../../config");
+const { handleSignInCallback } = require("../../lib/signInProviders");
 const { oauthStartAuth, redirectWithError, notConfiguredMessage } = require("../../lib/oauthStart");
 
 /**
@@ -54,6 +55,9 @@ router.get("/start", oauthStartAuth, (req, res) => {
  * Validates state token, exchanges code for access/refresh tokens, fetches email, and persists connection.
  */
 router.get("/callback", async (req, res) => {
+  // The same address also finishes "Continue with Google" (lib/signInProviders.js).
+  if (await handleSignInCallback(req, res, "google")) return;
+
   const { code, state, error: googleError } = req.query;
   const frontendAppUrl = allowedOrigins()[0]; // first FRONTEND_URL entry
 

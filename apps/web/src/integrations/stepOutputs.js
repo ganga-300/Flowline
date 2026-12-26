@@ -50,8 +50,68 @@ export const ACTION_OUTPUTS = {
     { key: "matched", label: "Matched Text", example: "BUG-42" },
     { key: "found", label: "Found", example: "true" },
   ],
+  "formatter:replace_text": [
+    { key: "result", label: "New Text", example: "Hello there" },
+    { key: "replacements", label: "Replacements Made", example: "1" },
+  ],
+  "formatter:split_text": [
+    { key: "result", label: "Part", example: "Ada" },
+    { key: "count", label: "Number of Parts", example: "2" },
+  ],
+  "formatter:shorten_text": [
+    { key: "result", label: "Shortened Text", example: "The first part of a long…" },
+    { key: "shortened", label: "Was Shortened", example: "true" },
+  ],
+  "formatter:clean_text": [{ key: "result", label: "Clean Text", example: "Hello there" }],
+  "formatter:default_value": [
+    { key: "result", label: "Value", example: "there" },
+    { key: "usedDefault", label: "Default Used", example: "true" },
+  ],
+  "formatter:find_in_text": [
+    { key: "result", label: "First Match", example: "ada@example.com" },
+    { key: "found", label: "Found", example: "true" },
+    { key: "count", label: "Number of Matches", example: "1" },
+    { key: "all", label: "All Matches", example: "ada@example.com, sam@example.com" },
+  ],
   "math:calculate": [
     { key: "result", label: "Result", example: "42" },
+  ],
+  "math:percentage": [
+    { key: "result", label: "Percentage Amount", example: "18" },
+    { key: "increased", label: "Number Plus Percentage", example: "118" },
+    { key: "decreased", label: "Number Minus Percentage", example: "82" },
+  ],
+  "math:format_number": [
+    { key: "result", label: "Formatted Number", example: "$1,234.50" },
+    { key: "number", label: "Plain Number", example: "1234.5" },
+  ],
+  "dates:add_time": [
+    { key: "result", label: "New Date (ISO)", example: "2026-01-09T09:00:00.000Z" },
+    { key: "date", label: "New Date", example: "2026-01-09" },
+    { key: "timestamp", label: "Timestamp (ms)", example: "1767949200000" },
+  ],
+  "dates:date_difference": [
+    { key: "result", label: "Difference", example: "7" },
+    { key: "isPast", label: "End Is Before Start", example: "false" },
+  ],
+  "dates:convert_timezone": [
+    { key: "result", label: "Date and Time", example: "Jan 2, 2026, 2:30 PM" },
+    { key: "date", label: "Date", example: "2026-01-02" },
+    { key: "time", label: "Time", example: "14:30" },
+    { key: "weekday", label: "Weekday", example: "Friday" },
+  ],
+  "data:lookup": [
+    { key: "result", label: "Result", example: "#engineering" },
+    { key: "found", label: "Found", example: "true" },
+  ],
+  "data:json_value": [
+    { key: "result", label: "Value", example: "Ada" },
+    { key: "found", label: "Found", example: "true" },
+  ],
+  "discord:send_message": [
+    { key: "messageId", label: "Message ID", example: "1290000000000000001" },
+    { key: "channelId", label: "Channel ID", example: "1290000000000000002" },
+    { key: "status", label: "Status", example: "SENT" },
   ],
 };
 

@@ -4,14 +4,15 @@ import { useState } from "react";
 import { Check, Copy } from "lucide-react";
 import { API_BASE_URL } from "@/lib/api";
 
-/** The Flow's webhook URL once it exists (after the first publish). */
-export function WebhookUrl({ token }) {
+/** The Flow's webhook URL. A new Flow gets it with its first draft save, a moment after picking Webhooks. */
+export function WebhookUrl({ token, isEditing = false, saveFailed = false }) {
   const [copied, setCopied] = useState(false);
 
   if (!token) {
     return (
       <div className="rounded-control border border-dashed border-line-strong px-3.5 py-3 text-sm text-ink-muted">
-        Publish this Flow to get its webhook URL. It will show here when you edit the Flow.
+        {isEditing ? "Publish your changes to get the webhook URL. It will show here when you edit the Flow." :
+          saveFailed ? "Couldn't get a webhook URL: the server can't be reached. Trying again…" : "Getting your webhook URL…"}
       </div>
     );
   }

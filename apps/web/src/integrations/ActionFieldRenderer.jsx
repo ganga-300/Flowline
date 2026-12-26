@@ -5,12 +5,15 @@ import { Braces, Plus, Wand2 } from "lucide-react";
 import { authFetch } from "@/lib/api";
 import { Select, Switch } from "@/components/ui";
 import { PillInput } from "./PillInput";
+import { RecipientsInput } from "./RecipientsInput";
+import { joinRecipients, parseRecipients } from "@/lib/recipients";
 import { VariablePickerModal } from "./VariablePickerModal";
 import { getQuickChips, getSmartTemplate } from "./triggerVariables";
 
 /**
  * One field of an integration action: text/textarea (with data insertion), dropdown,
- * dynamic_dropdown (options loaded from the connected account), boolean_toggle, array.
+ * dynamic_dropdown (options loaded from the connected account), boolean_toggle, recipients
+ * (one or more email addresses).
  */
 export function ActionFieldRenderer({ field, providerId, value, connectionId, sampleData = {}, steps = [], onChange }) {
   const { key, label, type, dynamic, required, placeholder, description, optionsType, options: staticOptions } = field;
@@ -19,7 +22,8 @@ export function ActionFieldRenderer({ field, providerId, value, connectionId, sa
   const [loadingOptions, setLoadingOptions] = useState(false);
   const [optionsError, setOptionsError] = useState(null);
 
-  const isText = type === "text" || type === "textarea" || type === "pill_input";
+  const isRecipients = type === "recipients";
+  const isText = type === "text" || type === "textarea" || type === "pill_input" || isRecipients;
   // Ready-made templates only for messaging actions (Slack and Gmail).
   const isTemplatableField = isText && ["text", "body", "message", "subject", "title"].includes(key);
   const quickChips = isTemplatableField ? getQuickChips(sampleData) : [];
@@ -55,7 +59,10 @@ export function ActionFieldRenderer({ field, providerId, value, connectionId, sa
     };
   }, [type, dynamic, connectionId, optionsType]);
 
-  const append = (token) => onChange(key, value ? `${value} ${token}` : token);
+  const append = (token) => {
+    if (isRecipients) return onChange(key, joinRecipients(parseRecipients([...parseRecipients(value), token])));
+    onChange(key, value ? `${value} ${token}` : token);
+  };
   const options =
     type === "dropdown" ? (dynamic ? dynamicOptions : staticOptions || []) :
     dynamicOptions.length > 0 ? dynamicOptions : staticOptions || [];
@@ -77,7 +84,7 @@ export function ActionFieldRenderer({ field, providerId, value, connectionId, sa
               <Wand2 className="size-3.5" /> Use template
             </button>
           )}
-          {value && isText && (
+          {value?.length > 0 && isText && (
             <button type="button" onClick={() => onChange(key, "")} className="rounded-md px-1.5 py-0.5 text-xs text-ink-muted hover:bg-subtle hover:text-ink cursor-pointer">Clear</button>
           )}
           {isText && (
@@ -119,12 +126,8 @@ export function ActionFieldRenderer({ field, providerId, value, connectionId, sa
         </Select>
       ) : type === "boolean_toggle" ? (
         <Switch checked={!!value} onChange={(checked) => onChange(key, checked)} label={value ? "On" : "Off"} />
-      ) : type === "array" ? (
-        <PillInput
-          value={Array.isArray(value) ? value.join(", ") : value || ""}
-          placeholder={placeholder || "one@example.com, two@example.com"}
-          onChange={(v) => onChange(key, v.split(",").map((s) => s.trim()))}
-        />
+      ) : isRecipients ? (
+        <RecipientsInput value={value} placeholder={placeholder} onChange={(v) => onChange(key, v)} />
       ) : (
         <PillInput value={value || ""} placeholder={placeholder || ""} isTextArea={type === "textarea"} rows={type === "textarea" ? 5 : 1} onChange={(v) => onChange(key, v)} />
       )}

@@ -5,7 +5,7 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { Bell, History, LayoutGrid, LogOut, Menu, Plug, Plus, Settings, X } from "lucide-react";
 import { cn } from "@/lib/cn";
-import { Button, Spinner } from "@/components/ui";
+import { Button, Modal, Spinner } from "@/components/ui";
 import { useAuthProtection } from "@/lib/useAuthProtection";
 import { authFetch } from "@/lib/api";
 import { Logo } from "./Logo";
@@ -103,14 +103,18 @@ export function AppShell({ children }) {
   const email = useAccountEmail(isAuthenticated);
   const pathname = usePathname();
 
+  const isDemo = Boolean(email?.endsWith("@demo.flowline.app"));
+  const [leavingTo, setLeavingTo] = useState(null); // asks first, then goes there signed out
+  const [isLeaving, setIsLeaving] = useState(false);
   const logout = () => {
+    setIsLeaving(true); // the button keeps loading until the page changes
     localStorage.removeItem("flowline_token");
-    router.push("/login");
+    router.push(leavingTo);
   };
 
   const sidebar = (
     <div className="flex h-full flex-col gap-6 p-4">
-      <Logo href="/dashboard" className="px-1" />
+      <Logo className="px-1" />
       <Button href="/flows/new" leftIcon={<Plus className="size-4" />} onClick={() => setOpen(false)}>
         New Flow
       </Button>
@@ -132,7 +136,7 @@ export function AppShell({ children }) {
           <Settings className="size-4" />
           Settings
         </Link>
-        <button type="button" onClick={logout} className="flex w-full items-center gap-2.5 rounded-control px-3 py-2 text-sm font-medium text-ink-muted hover:bg-subtle hover:text-ink cursor-pointer">
+        <button type="button" onClick={() => { setOpen(false); setLeavingTo("/login"); }} className="flex w-full items-center gap-2.5 rounded-control px-3 py-2 text-sm font-medium text-ink-muted hover:bg-subtle hover:text-ink cursor-pointer">
           <LogOut className="size-4" />
           Log out
         </button>
@@ -154,7 +158,7 @@ export function AppShell({ children }) {
       <aside className="fixed inset-y-0 left-0 hidden w-60 border-r border-line bg-surface lg:block">{sidebar}</aside>
 
       <header className="sticky top-0 z-30 flex h-14 items-center justify-between border-b border-line bg-surface/90 px-4 backdrop-blur lg:hidden">
-        <Logo href="/dashboard" />
+        <Logo />
         <button type="button" onClick={() => setOpen(true)} aria-label={alertCount > 0 ? `Open menu (${alertCount} ${alertCount === 1 ? "alert" : "alerts"})` : "Open menu"} className="relative rounded-md p-2 text-ink-muted hover:bg-subtle cursor-pointer">
           <Menu className="size-5" />
           {alertCount > 0 && <span aria-hidden="true" className="absolute right-1.5 top-1.5 size-2 rounded-full bg-danger ring-2 ring-surface" />}
@@ -176,13 +180,13 @@ export function AppShell({ children }) {
 
       <main className="lg:pl-60">
         <div className="mx-auto max-w-6xl px-4 py-8 sm:px-6 lg:px-10 lg:py-10">
-          {email?.endsWith("@demo.flowline.app") && (
+          {isDemo && (
             <div className="mb-6 flex flex-col gap-3 rounded-card border border-primary/20 bg-primary-soft px-4 py-3 text-sm sm:flex-row sm:items-center sm:justify-between">
               <p className="text-ink-muted">
                 <span className="font-medium text-ink">You&apos;re exploring a demo account.</span>{" "}Its two Flows and their runs are
                 real; send them events, edit them, build your own. It&apos;s deleted after 24 hours.
               </p>
-              <Button size="sm" className="shrink-0" onClick={() => { localStorage.removeItem("flowline_token"); router.push("/signup"); }}>
+              <Button size="sm" className="shrink-0" onClick={() => setLeavingTo("/signup")}>
                 Create your own account
               </Button>
             </div>
@@ -190,6 +194,19 @@ export function AppShell({ children }) {
           {children}
         </div>
       </main>
+
+      <Modal
+        open={Boolean(leavingTo)}
+        onClose={() => !isLeaving && setLeavingTo(null)}
+        title={isDemo ? "Leave the demo?" : "Log out of Flowline?"}
+        description={isDemo ? "You can't come back to this demo account: its Flows and anything you built in it are gone for you." : "Your Flows keep running while you're logged out."}
+        footer={
+          <>
+            <Button variant="secondary" onClick={() => setLeavingTo(null)} disabled={isLeaving}>Cancel</Button>
+            <Button onClick={logout} loading={isLeaving}>{isDemo ? "Leave the demo" : "Log out"}</Button>
+          </>
+        }
+      />
     </div>
   );
 }

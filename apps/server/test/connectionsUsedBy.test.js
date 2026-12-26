@@ -1,6 +1,6 @@
 // GET /connections: each connected account lists the user's Flows that use it (`usedBy`).
-// MOCKED: Prisma is an in-memory fake that understands the one findMany + include the
-// route makes; it also counts queries so we can prove there is no query per connection.
+// MOCKED: Prisma is an in-memory fake that answers the queries the
+// route makes; it also counts them so we can prove there is no query per connection.
 const { test, beforeEach } = require("node:test");
 const assert = require("node:assert/strict");
 const path = require("node:path");
@@ -53,6 +53,11 @@ function related(model, conn, { where, select }) {
     });
 }
 
+const picked = (row, select) => Object.fromEntries(Object.keys(select).map((k) => [k, row[k]]));
+const inFlow = (model) => async ({ where, select }) => {
+  queries++;
+  return db[model].filter((r) => r.connectionId && zapOf(r).userId === where.zap.userId).map((r) => picked(r, select));
+};
 const withRelations = (c, include) => ({
   ...c,
   ...(include?.triggers && { triggers: related("trigger", c, include.triggers) }),
@@ -61,6 +66,7 @@ const withRelations = (c, include) => ({
 stub(path.join(__dirname, "../src/prismaClient.js"), {
   $transaction: async (ops) => Promise.all(ops),
   zap: {
+    findMany: async ({ where, select }) => { queries++; return db.zap.filter((z) => z.userId === where.userId).map((z) => picked(z, select)); },
     updateMany: async ({ where, data }) => {
       const hit = db.zap.filter((z) => where.id.in.includes(z.id) && z.userId === where.userId && z.status === where.status);
       for (const z of hit) Object.assign(z, data);
@@ -73,18 +79,16 @@ stub(path.join(__dirname, "../src/prismaClient.js"), {
       return c ? withRelations(c, include) : null;
     },
     delete: async ({ where }) => { db.connection = db.connection.filter((x) => x.id !== where.id); },
-    findMany: async ({ where, include }) => {
+    findMany: async ({ where, select }) => {
       queries++;
       return db.connection
         .filter((c) => c.userId === where.userId && (!where.provider || c.provider.startsWith(where.provider.startsWith)))
         .sort((a, b) => b.createdAt - a.createdAt)
-        .map((c) => ({
-          ...c,
-          ...(include?.triggers && { triggers: related("trigger", c, include.triggers) }),
-          ...(include?.steps && { steps: related("step", c, include.steps) }),
-        }));
+        .map((c) => picked(c, select));
     },
   },
+  trigger: { findMany: inFlow("trigger") },
+  step: { findMany: inFlow("step") },
 });
 
 const connectionsRouter = require("../src/routes/connections");
@@ -116,9 +120,9 @@ test("Flows owned by other users never appear in usedBy", async () => {
   assert.doesNotMatch(JSON.stringify(out.body), /z_bob|Bob's zap/);
 });
 
-test("keeps the existing fields, hides tokens, and uses a single query", async () => {
+test("keeps the existing fields, hides tokens, and makes the same few queries however many accounts there are", async () => {
   const out = await call({ userId: "alice" });
-  assert.equal(queries, 1);
+  assert.equal(queries, 4);
   assert.deepEqual(Object.keys(out.body.connections[0]).sort(), ["createdAt", "email", "id", "lastError", "lastErrorAt", "provider", "status", "usedBy"]);
   assert.deepEqual(out.body.connections.map((c) => [c.provider, c.email]), [["slack", "Acme"], ["github", "octo"]]);
   assert.doesNotMatch(JSON.stringify(out.body), /secret-/);

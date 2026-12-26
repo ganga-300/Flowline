@@ -4,28 +4,15 @@ import { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { MailCheck } from "lucide-react";
-import { API_BASE_URL } from "@/lib/api";
-import { trackedFetch } from "@/lib/serverWaking";
 import { Alert, Button, Field, Input } from "@/components/ui";
-
-const unreachable = "Can't reach the Flowline server right now. Please try again in a moment.";
-
-async function post(path, body) {
-  const res = await trackedFetch(`${API_BASE_URL}${path}`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(body),
-  });
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data.error || `Request failed (${res.status})`);
-  return data;
-}
+import { post } from "./authApi";
 
 /** "Forgot password?": asks for the email and sends a reset link. */
 export function ForgotPasswordForm() {
   const [email, setEmail] = useState("");
   const [sentTo, setSentTo] = useState(null);
   const [error, setError] = useState(null);
+  const [errorCode, setErrorCode] = useState(null);
   const [busy, setBusy] = useState(false);
 
   const submit = async (e) => {
@@ -33,10 +20,11 @@ export function ForgotPasswordForm() {
     setError(null);
     setBusy(true);
     try {
-      await post("/auth/forgot-password", { email });
-      setSentTo(email.trim());
+      const data = await post("/auth/forgot-password", { email });
+      setSentTo(data.email);
     } catch (err) {
-      setError(err instanceof TypeError ? unreachable : err.message);
+      setError(err.message);
+      setErrorCode(err.code);
     } finally {
       setBusy(false);
     }
@@ -50,8 +38,7 @@ export function ForgotPasswordForm() {
         </span>
         <h1 className="heading-display mt-4 text-3xl text-ink">Check your email</h1>
         <p className="mt-2 text-sm text-ink-muted">
-          If an account exists for <span className="font-medium text-ink">{sentTo}</span>, we&apos;ve sent a link to reset its
-          password. It expires in 1 hour. Check your spam folder if it doesn&apos;t arrive in a few minutes.
+          We sent a link to <span className="break-all font-medium text-ink">{sentTo}</span> to choose a new password. It expires in 1 hour. Check your spam folder if it doesn&apos;t arrive in a few minutes.
         </p>
         <Button href="/login" variant="secondary" className="mt-6 w-full">Back to log in</Button>
       </div>
@@ -65,7 +52,12 @@ export function ForgotPasswordForm() {
         <p className="mt-2 text-sm text-ink-muted">Enter your account&apos;s email and we&apos;ll send you a link to choose a new password.</p>
       </div>
       <form onSubmit={submit} className="mt-8 space-y-4">
-        {error && <Alert tone="danger" onDismiss={() => setError(null)}>{error}</Alert>}
+        {error && (
+          <Alert tone="danger" onDismiss={() => setError(null)}>
+            {error}{" "}
+            {errorCode === "no_account" && <Link href="/signup" className="font-medium text-primary underline underline-offset-2">Sign up</Link>}
+          </Alert>
+        )}
         <Field label="Email" htmlFor="email">
           <Input id="email" type="email" required autoComplete="email" placeholder="you@example.com" value={email} onChange={(e) => setEmail(e.target.value)} />
         </Field>
@@ -107,7 +99,7 @@ export function ResetPasswordForm({ token }) {
       localStorage.setItem("flowline_token", data.token);
       router.push("/dashboard");
     } catch (err) {
-      setError(err instanceof TypeError ? unreachable : err.message);
+      setError(err.message);
       setBusy(false);
     }
   };

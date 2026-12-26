@@ -52,7 +52,7 @@ export function PublishedDialog({ zap, onDone }) {
       open
       onClose={onDone}
       title={`"${zap.zapName}" is on`}
-      description={isWebhook ? "It runs every time this URL receives a POST request." : POLLING_TEXT[config.provider]?.(config) || "It runs automatically from now on."}
+      description={isWebhook ? "It runs every time this URL receives a request." : POLLING_TEXT[config.provider]?.(config) || "It runs automatically from now on."}
       className="max-w-lg"
       footer={
         <>

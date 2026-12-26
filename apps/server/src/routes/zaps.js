@@ -49,19 +49,41 @@ function pollEverySeconds(env = process.env) {
   return DEFAULT_MS / 1000;
 }
 
+/**
+ * A user's Flows with their trigger, accounts and latest run, in one round trip to the
+ * database: the queries don't depend on each other, so they run side by side.
+ */
+async function loadFlows(userId) {
+  const [zaps, triggers, steps, connections, lastRuns] = await Promise.all([
+    prisma.zap.findMany({ where: { userId }, orderBy: { createdAt: "desc" } }),
+    prisma.trigger.findMany({ where: { zap: { userId } } }),
+    prisma.step.findMany({ where: { zap: { userId }, connectionId: { not: null } }, orderBy: { order: "asc" }, select: { zapId: true, connectionId: true } }),
+    prisma.connection.findMany({ where: { userId }, select: CONNECTION_SELECT }),
+    // Raw SQL so the database reads one run per Flow (index on zapId, createdAt). Prisma's
+    // `runs: { take: 1 }` fetches every run of every Flow and drops the rest here.
+    prisma.$queryRaw`
+      SELECT r."id", r."zapId", r."status"::text AS "status", r."createdAt", r."completedAt"
+      FROM "Zap" z
+      CROSS JOIN LATERAL (
+        SELECT * FROM "ZapRun" WHERE "zapId" = z."id" ORDER BY "createdAt" DESC LIMIT 1
+      ) r
+      WHERE z."userId" = ${userId}`,
+  ]);
+  const account = new Map(connections.map((c) => [c.id, c]));
+  const triggerOf = new Map(triggers.map((t) => [t.zapId, { ...t, connection: account.get(t.connectionId) || null }]));
+  const runOf = new Map(lastRuns.map(({ zapId, ...run }) => [zapId, run]));
+  return zaps.map((zap) => ({
+    ...zap,
+    trigger: triggerOf.get(zap.id) || null,
+    steps: steps.filter((s) => s.zapId === zap.id).map((s) => ({ connection: account.get(s.connectionId) || null })),
+    lastRun: runOf.get(zap.id) || null,
+  }));
+}
+
 // GET /zaps - list all Flows, newest first. Each has `lastRun` ({ id, status, createdAt,
 // completedAt } or null) and `brokenConnections` (accounts that need reconnecting).
 router.get("/",requireAuth, async (req, res) => {
-  const zaps = await prisma.zap.findMany({
-    where: { userId: req.userId },
-    orderBy: { createdAt: "desc" },
-    include: {
-      trigger: { include: { connection: { select: CONNECTION_SELECT } } },
-      steps: { where: { connectionId: { not: null } }, select: { connection: { select: CONNECTION_SELECT } } },
-      runs: { orderBy: { createdAt: "desc" }, take: 1, select: { id: true, status: true, createdAt: true, completedAt: true } },
-    },
-  });
-
+  const zaps = await loadFlows(req.userId);
   res.json({ zaps: zaps.map(zapListItem), pollEverySeconds: pollEverySeconds() });
 });
 
@@ -112,14 +134,20 @@ router.post("/",requireAuth, async (req, res) => {
     return res.status(400).json({ error: ACCOUNT_ERROR });
   }
 
+  // Publishing a draft keeps the webhook URL the builder already showed (and the user may have
+  // pasted somewhere), and removes the draft.
+  const draft = typeof req.body.draftId === "string"
+    ? await prisma.flowDraft.findFirst({ where: { id: req.body.draftId, userId: req.userId, zapId: null }, select: { id: true, webhookToken: true } })
+    : null;
   const webhookToken =
     trigger.type === "WEBHOOK"
-      ? crypto.randomBytes(16).toString("hex")
+      ? draft?.webhookToken || crypto.randomBytes(16).toString("hex")
       : undefined;
 
   // Steps are created after the Flow (parents before children) so nested steps can be
   // linked to their parent's new id; all in one transaction.
   const zap = await prisma.$transaction(async (tx) => {
+    if (draft) await tx.flowDraft.deleteMany({ where: { id: draft.id } });
     const created = await tx.zap.create({
       data: {
         zapName: name,
@@ -206,6 +234,8 @@ router.put("/:id", requireAuth, async (req, res) => {
 
       const savedIds = await saveStepTree(tx, existing.id, tree.ordered, existingStepIds);
       await tx.step.deleteMany({ where: { zapId: existing.id, id: { notIn: savedIds } } });
+      // The autosaved edits are published now.
+      await tx.flowDraft.deleteMany({ where: { zapId: existing.id, userId: req.userId } });
     });
 
     const zap = await prisma.zap.findFirst({

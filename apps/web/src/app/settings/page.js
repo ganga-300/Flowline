@@ -72,6 +72,7 @@ export default function SettingsPage() {
     e.preventDefault();
     setPwError(null);
     if (pw.next !== pw.confirm) return setPwError("The two new passwords don't match.");
+    if (pw.next === pw.current) return setPwError("Your new password must be different from your current one.");
     setSavingPw(true);
     try {
       const data = await api("/auth/change-password", { method: "POST", body: JSON.stringify({ currentPassword: pw.current, newPassword: pw.next }) });
@@ -85,7 +86,22 @@ export default function SettingsPage() {
     }
   };
 
+  // Signed up with Google, GitHub or Slack: a password is set through an emailed link.
+  const [passwordLink, setPasswordLink] = useState("idle"); // idle | sending | sent
+  const sendPasswordLink = async () => {
+    setPwError(null);
+    setPasswordLink("sending");
+    try {
+      await api("/auth/forgot-password", { method: "POST", body: JSON.stringify({ email: user.email }) });
+      setPasswordLink("sent");
+    } catch (err) {
+      setPwError(errorText(err, "Couldn't send the email."));
+      setPasswordLink("idle");
+    }
+  };
+
   // ── Sessions ──
+  const [confirmLogout, setConfirmLogout] = useState(false);
   const [loggingOut, setLoggingOut] = useState(false);
   const logoutEverywhere = async () => {
     setLoggingOut(true);
@@ -96,6 +112,7 @@ export default function SettingsPage() {
     } catch (err) {
       setToast(errorText(err, "Couldn't sign out everywhere."));
       setLoggingOut(false);
+      setConfirmLogout(false);
     }
   };
 
@@ -108,7 +125,7 @@ export default function SettingsPage() {
     setDeleteError(null);
     setIsDeleting(true);
     try {
-      await api("/auth/account", { method: "DELETE", body: JSON.stringify({ password: deletePassword }) });
+      await api("/auth/account", { method: "DELETE", body: JSON.stringify(user.hasPassword ? { password: deletePassword } : { email: deletePassword }) });
       localStorage.removeItem("flowline_token");
       router.push("/");
     } catch (err) {
@@ -150,23 +167,36 @@ export default function SettingsPage() {
 
           <Section title="Notifications" description="Alerts always appear on the Alerts page. Email makes sure you notice.">
             <div className="flex items-start justify-between gap-4">
-              <label htmlFor="email-alerts" className="text-sm">
-                <span className="font-medium text-ink">Email me when something needs attention</span>
-                <span className="mt-0.5 block text-ink-muted">
+              {/* Plain text, not a label: only the switch itself changes the setting. */}
+              <div className="text-sm">
+                <p className="font-medium text-ink">Email me when something needs attention</p>
+                <p className="mt-0.5 text-ink-muted">
                   When a Flow fails (at most one email per Flow per hour), or a connected account needs reconnecting.
-                </span>
-              </label>
-              <Switch id="email-alerts" checked={user.emailAlerts} disabled={savingAlerts} onChange={toggleAlerts} label="Email alerts" />
+                </p>
+              </div>
+              <Switch id="email-alerts" checked={user.emailAlerts} disabled={savingAlerts} onChange={toggleAlerts} label="Email me when something needs attention" />
             </div>
           </Section>
 
-          <Section title="Password" description="Changing it signs you out on every other device.">
+          {!user.hasPassword && (
+            <Section title="Password" description="You sign in with Google, GitHub or Slack.">
+              {pwError && <Alert tone="danger" onDismiss={() => setPwError(null)} className="mb-4">{pwError}</Alert>}
+              <p className="mb-4 text-sm text-ink-muted">
+                {passwordLink === "sent"
+                  ? `We sent a link to ${user.email}. Open it to choose a password.`
+                  : "Add a password if you also want to log in with your email. We'll email you a link to choose one."}
+              </p>
+              {passwordLink !== "sent" && <Button variant="outline" onClick={sendPasswordLink} loading={passwordLink === "sending"}>Set a password</Button>}
+            </Section>
+          )}
+
+          {user.hasPassword && <Section title="Password" description="Changing it signs you out on every other device.">
             <form onSubmit={changePassword} className="max-w-sm space-y-4">
               {pwError && <Alert tone="danger" onDismiss={() => setPwError(null)}>{pwError}</Alert>}
               <Field label="Current password" htmlFor="current-password">
                 <Input id="current-password" type="password" required autoComplete="current-password" value={pw.current} onChange={(e) => setPw({ ...pw, current: e.target.value })} />
               </Field>
-              <Field label="New password" htmlFor="new-password" hint="At least 8 characters.">
+              <Field label="New password" htmlFor="new-password" hint="At least 8 characters, and different from your current one.">
                 <Input id="new-password" type="password" required minLength={8} autoComplete="new-password" value={pw.next} onChange={(e) => setPw({ ...pw, next: e.target.value })} />
               </Field>
               <Field label="Confirm new password" htmlFor="confirm-password">
@@ -174,10 +204,10 @@ export default function SettingsPage() {
               </Field>
               <Button type="submit" loading={savingPw}>Change password</Button>
             </form>
-          </Section>
+          </Section>}
 
           <Section title="Sessions" description="Signed in on a shared or lost device? End every session, including this one.">
-            <Button variant="outline" onClick={logoutEverywhere} loading={loggingOut}>Log out everywhere</Button>
+            <Button variant="outline" onClick={() => setConfirmLogout(true)}>Log out everywhere</Button>
           </Section>
 
           <Section tone="danger" title="Delete account" description="Permanently deletes your Flows, their run history, your connected accounts and alerts.">
@@ -189,6 +219,19 @@ export default function SettingsPage() {
           </Section>
         </div>
       )}
+
+      <Modal
+        open={confirmLogout}
+        onClose={() => !loggingOut && setConfirmLogout(false)}
+        title="Log out everywhere?"
+        description="Every device signed in to this account is logged out, including this one. Your Flows keep running."
+        footer={
+          <>
+            <Button variant="secondary" onClick={() => setConfirmLogout(false)} disabled={loggingOut}>Cancel</Button>
+            <Button onClick={logoutEverywhere} loading={loggingOut}>Log out everywhere</Button>
+          </>
+        }
+      />
 
       <Modal
         open={deleting}
@@ -204,8 +247,8 @@ export default function SettingsPage() {
       >
         <form onSubmit={(e) => { e.preventDefault(); if (deletePassword) deleteAccount(); }} className="space-y-3">
           {deleteError && <Alert tone="danger">{deleteError}</Alert>}
-          <Field label="Enter your password to confirm" htmlFor="delete-password">
-            <Input id="delete-password" type="password" autoComplete="current-password" value={deletePassword} onChange={(e) => setDeletePassword(e.target.value)} />
+          <Field label={user?.hasPassword ? "Enter your password to confirm" : `Type ${user?.email} to confirm`} htmlFor="delete-password">
+            <Input id="delete-password" type={user?.hasPassword ? "password" : "email"} autoComplete={user?.hasPassword ? "current-password" : "off"} value={deletePassword} onChange={(e) => setDeletePassword(e.target.value)} />
           </Field>
         </form>
       </Modal>

@@ -8,7 +8,7 @@ const bcrypt = require("bcrypt");
 process.env.JWT_SECRET = "test-secret";
 process.env.FRONTEND_URL = "http://app.test";
 
-let users, resets, sent;
+let users, resets, sent, mailWorks, pendingEmails;
 const byId = (id) => users.find((u) => u.id === id) || null;
 const applyData = (row, data) => {
   for (const [k, v] of Object.entries(data)) row[k] = v && typeof v === "object" && "increment" in v ? row[k] + v.increment : v;
@@ -21,6 +21,7 @@ const prisma = {
     update: async ({ where, data }) => applyData(byId(where.id), data),
     delete: async ({ where }) => { users = users.filter((u) => u.id !== where.id); },
   },
+  pendingSignup: { findUnique: async ({ where }) => (pendingEmails.includes(where.email) ? { email: where.email } : null) },
   passwordResetToken: {
     create: async ({ data }) => { resets.push({ id: `r${resets.length}`, usedAt: null, ...data }); },
     findUnique: async ({ where }) => resets.find((r) => r.tokenHash === where.tokenHash) || null,
@@ -34,7 +35,11 @@ const stub = (file, exports) => {
 };
 stub(path.join(__dirname, "../src/prismaClient.js"), prisma);
 const realEmail = require("../../worker/src/email");
-stub(path.join(__dirname, "../../worker/src/email.js"), { ...realEmail, sendEmail: async (email) => { sent.push(email); return { sent: true }; } });
+stub(path.join(__dirname, "../../worker/src/email.js"), { ...realEmail, sendEmail: async (email) => { if (!mailWorks) return { sent: false }; sent.push(email); return { sent: true }; } });
+require("../src/lib/emailAddress").mailResolver.resolveMx = async (domain) => {
+  if (domain === "typo.test") throw Object.assign(new Error("x"), { code: "ENOTFOUND" });
+  return [{ exchange: "mx.test", priority: 1 }];
+};
 
 const router = require("../src/routes/auth");
 const { signSessionToken } = require("../src/lib/authTokens");
@@ -58,16 +63,29 @@ beforeEach(async () => {
   users = [{ id: "u1", email: "ana@example.test", password: hash, tokenVersion: 0, emailAlerts: true, createdAt: new Date(0) }];
   resets = [];
   sent = [];
+  mailWorks = true;
+  pendingEmails = [];
 });
 
-test("forgot password: the same answer for any email, and only a real account gets a link", async () => {
-  const unknown = await call("post", "/forgot-password", { body: { email: "nobody@example.test" } });
+test("forgot password: a real account gets a link, by any spelling of its email", async () => {
   const known = await call("post", "/forgot-password", { body: { email: "ANA@example.test" } });
-  assert.deepEqual(unknown.body, known.body, "can't be used to find out which emails have accounts");
+  assert.equal(known.status, 200);
   assert.equal(sent.length, 1);
   assert.equal(sent[0].to, "ana@example.test");
   assert.match(sent[0].text, /http:\/\/app\.test\/reset-password\?token=/);
   assert.notEqual(resets[0].tokenHash, new URL(sent[0].text.match(/http\S+/)[0]).searchParams.get("token"), "only a hash is stored");
+});
+
+test("forgot password: says so when nothing was sent, and why", async () => {
+  const ask = (email) => call("post", "/forgot-password", { body: { email } });
+  assert.equal((await ask("nobody@example.test")).body.code, "no_account");
+  assert.match((await ask("ana@typo.test")).body.error, /can't receive email/);
+  assert.equal((await ask("not an email")).status, 400);
+  pendingEmails = ["new@example.test"];
+  assert.equal((await ask("new@example.test")).body.code, "email_unconfirmed");
+  assert.equal(sent.length, 0);
+  mailWorks = false;
+  assert.equal((await ask("ana@example.test")).status, 502);
 });
 
 test("reset link: sets the new password, signs in, ends old sessions, and works only once", async () => {
@@ -103,6 +121,20 @@ test("change password needs the current one, and ends other sessions", async () 
   assert.equal(await authStatus(ok.body.token), 200);
 });
 
+test("change password: the new one must differ from the current one", async () => {
+  const out = await call("post", "/change-password", { userId: "u1", body: { currentPassword: "old-password", newPassword: "old-password" } });
+  assert.equal(out.status, 400);
+  assert.match(out.body.error, /must be different/);
+  assert.equal(users[0].tokenVersion, 0);
+});
+
+test("an account without a password is deleted by typing its email", async () => {
+  users[0].password = null;
+  assert.equal((await call("delete", "/account", { userId: "u1", body: { password: "x" } })).status, 400);
+  assert.equal((await call("delete", "/account", { userId: "u1", body: { email: "Ana@example.test " } })).status, 200);
+  assert.equal(users.length, 0);
+});
+
 test("log out everywhere ends every session", async () => {
   const token = signSessionToken("u1", 0);
   await call("post", "/logout-all", { userId: "u1" });
@@ -113,7 +145,7 @@ test("email alerts can be turned off and on; the account endpoint shows the sett
   assert.equal((await call("patch", "/me", { userId: "u1", body: { emailAlerts: "no" } })).status, 400);
   assert.equal((await call("patch", "/me", { userId: "u1", body: { emailAlerts: false } })).body.user.emailAlerts, false);
   const me = await call("get", "/me", { userId: "u1" });
-  assert.deepEqual(me.body.user, { id: "u1", email: "ana@example.test", createdAt: new Date(0), emailAlerts: false, isDemo: false });
+  assert.deepEqual(me.body.user, { id: "u1", email: "ana@example.test", createdAt: new Date(0), emailAlerts: false, isDemo: false, hasPassword: true });
 });
 
 test("deleting the account needs the password", async () => {

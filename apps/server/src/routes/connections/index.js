@@ -43,17 +43,20 @@ router.get("/", requireAuth, async (req, res) => {
   try {
     const { provider } = req.query;
 
-    const where = { userId: req.userId };
-    if (provider) {
-      where.provider = { startsWith: provider };
-    }
-
-    const rawConnections = await prisma.connection.findMany({
-      where,
-      orderBy: { createdAt: "desc" },
-      // One findMany: Prisma batches the relation loads (no query per connection).
-      include: { triggers: ownZap(req.userId), steps: ownZap(req.userId) },
-    });
+    // Side by side: none of these needs another's result.
+    const inFlow = { where: { zap: { userId: req.userId }, connectionId: { not: null } }, select: { zapId: true, connectionId: true } };
+    const [rawConnections, zaps, triggers, steps] = await Promise.all([
+      prisma.connection.findMany({
+        where: { userId: req.userId, ...(provider && { provider: { startsWith: provider } }) },
+        orderBy: { createdAt: "desc" },
+        select: { id: true, provider: true, createdAt: true, status: true, lastError: true, lastErrorAt: true }, // never tokens
+      }),
+      prisma.zap.findMany({ where: { userId: req.userId }, select: { id: true, zapName: true, status: true } }),
+      prisma.trigger.findMany(inFlow),
+      prisma.step.findMany(inFlow),
+    ]);
+    const zapById = new Map(zaps.map((z) => [z.id, z]));
+    const using = (rows, conn) => rows.filter((r) => r.connectionId === conn.id).map((r) => ({ zap: zapById.get(r.zapId) }));
 
     const connections = rawConnections.map((conn) => {
       const parts = conn.provider.split(":");
@@ -68,7 +71,7 @@ router.get("/", requireAuth, async (req, res) => {
         status: conn.status || "OK",
         lastError: conn.lastError || null,
         lastErrorAt: conn.lastErrorAt || null,
-        usedBy: zapsUsing(conn),
+        usedBy: zapsUsing({ triggers: using(triggers, conn), steps: using(steps, conn) }),
       };
     });
 

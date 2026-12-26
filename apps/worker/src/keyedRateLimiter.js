@@ -50,9 +50,11 @@ class KeyedRateLimiter {
 
 // Slack: ~1 message per second per channel (DM: per recipient), with a short burst.
 const slackMessages = new KeyedRateLimiter({ capacity: 3, refillPerSecond: 1 });
+// Discord: 5 messages per 2 seconds per webhook.
+const discordMessages = new KeyedRateLimiter({ capacity: 5, refillPerSecond: 2 });
 // Custom HTTP requests: per destination host, generous but bounded.
 const httpRequests = new KeyedRateLimiter({ capacity: 20, refillPerSecond: 10 });
-setInterval(() => { slackMessages.prune(); httpRequests.prune(); }, IDLE_MS).unref?.();
+setInterval(() => { slackMessages.prune(); discordMessages.prune(); httpRequests.prune(); }, IDLE_MS).unref?.();
 
 /** The rate-limit key for a URL: its host ("http:api.example.com"), or "http:other". */
 function hostKey(url) {
@@ -69,4 +71,4 @@ function retryAfterMs(res) {
   return Number.isFinite(seconds) && seconds > 0 ? seconds * 1000 : undefined;
 }
 
-module.exports = { KeyedRateLimiter, slackMessages, httpRequests, hostKey, retryAfterMs };
+module.exports = { KeyedRateLimiter, slackMessages, discordMessages, httpRequests, hostKey, retryAfterMs };

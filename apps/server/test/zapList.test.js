@@ -10,14 +10,18 @@ function stub(file, exports) {
   require.cache[resolved] = { id: resolved, filename: resolved, loaded: true, exports };
 }
 
-let db, triggerResets, lastFindManyArgs;
+let db, triggerResets, connectionSelect;
 const prisma = {
   zap: {
-    findMany: async (args) => { lastFindManyArgs = args; return db.listRows; },
+    findMany: async () => db.list.zaps,
     findUnique: async ({ where }) => db.zaps.find((z) => z.id === where.id) || null,
     update: async ({ where, data }) => Object.assign(db.zaps.find((z) => z.id === where.id), data),
   },
+  step: { findMany: async () => db.list.steps },
+  connection: { findMany: async ({ select }) => { connectionSelect = select; return db.list.connections; } },
+  $queryRaw: async () => db.list.lastRuns,
   trigger: {
+    findMany: async () => db.list.triggers,
     updateMany: async ({ where, data }) => { triggerResets.push({ where, data }); return { count: 1 }; },
   },
   $transaction: async (fn) => fn(prisma),
@@ -37,7 +41,7 @@ const { brokenConnections, describeConnection } = require("../src/lib/zapHealth"
 
 beforeEach(() => {
   triggerResets = [];
-  db = { zaps: [{ id: "z1", userId: "alice", status: "DISABLED" }, { id: "z2", userId: "alice", status: "ENABLED" }], listRows: [] };
+  db = { zaps: [{ id: "z1", userId: "alice", status: "DISABLED" }, { id: "z2", userId: "alice", status: "ENABLED" }], list: { zaps: [], triggers: [], steps: [], connections: [], lastRuns: [] } };
 });
 
 test("brokenConnections: distinct accounts needing a reconnect, trigger first", () => {
@@ -54,26 +58,32 @@ test("brokenConnections: distinct accounts needing a reconnect, trigger first", 
 });
 
 test("GET /zaps: each Flow has its latest run and broken accounts, never tokens or step rows", async () => {
-  db.listRows = [{
-    id: "z1", zapName: "Digest", status: "ENABLED",
-    trigger: { id: "t1", type: "POLLING", config: {}, connection: { id: "c1", provider: "slack:Acme", status: "NEEDS_RECONNECT", lastError: "token_revoked" } },
-    steps: [{ connection: { id: "c2", provider: "github:octo", status: "OK", lastError: null } }],
-    runs: [{ id: "r9", status: "FAILED", createdAt: "2026-11-18T10:00:00Z", completedAt: "2026-11-18T10:00:01Z" }],
-  }];
+  db.list = {
+    zaps: [{ id: "z1", zapName: "Digest", status: "ENABLED" }, { id: "z2", zapName: "New", status: "ENABLED" }],
+    triggers: [{ id: "t1", zapId: "z1", type: "POLLING", config: {}, connectionId: "c1" }, { id: "t2", zapId: "z2", type: "WEBHOOK", config: {}, connectionId: null }],
+    steps: [{ zapId: "z1", connectionId: "c2" }],
+    connections: [
+      { id: "c1", provider: "slack:Acme", status: "NEEDS_RECONNECT", lastError: "token_revoked" },
+      { id: "c2", provider: "github:octo", status: "OK", lastError: null },
+    ],
+    lastRuns: [{ id: "r9", zapId: "z1", status: "FAILED", createdAt: "2026-11-18T10:00:00Z", completedAt: "2026-11-18T10:00:01Z" }],
+  };
   const out = await call(route("/", "get"), {});
-  const [zap] = out.body.zaps;
+  const [zap, unused] = out.body.zaps;
   assert.equal(zap.lastRun.status, "FAILED");
   assert.deepEqual(zap.brokenConnections.map((c) => c.connectionId), ["c1"]);
   assert.equal("steps" in zap, false);
-  assert.equal("runs" in zap, false);
+  assert.equal(zap.trigger.connection.id, "c1");
+  // The other Flow has never run and uses no account: nothing leaks over from z1.
+  assert.equal(unused.lastRun, null);
+  assert.deepEqual(unused.brokenConnections, []);
+  assert.equal(unused.trigger.connection, null);
   // The query selects connection fields explicitly, so tokens are never loaded.
-  const select = lastFindManyArgs.include.trigger.include.connection.select;
-  assert.equal(select.accessToken, undefined);
-  assert.equal(lastFindManyArgs.include.runs.take, 1);
+  assert.equal(connectionSelect.id, true);
+  assert.equal(connectionSelect.accessToken, undefined);
 });
 
 test("GET /zaps: says how often app triggers are checked (POLL_CYCLE_MS, else 5 minutes)", async () => {
-  db.listRows = [];
   const saved = { cycle: process.env.POLL_CYCLE_MS, interval: process.env.POLL_INTERVAL_MS };
   const every = async () => (await call(route("/", "get"), {})).body.pollEverySeconds;
   try {

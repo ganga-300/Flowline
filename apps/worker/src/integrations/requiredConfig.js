@@ -15,7 +15,21 @@ const REQUIRED_FIELDS = {
   "formatter:capitalize_text": [["text", "Input Text"]],
   "formatter:format_date": [["dateString", "Input Date"]],
   "formatter:extract_regex": [["text", "Input Text"], ["pattern", "Regex Pattern"]],
+  "formatter:replace_text": [["text", "Input Text"], ["find", "Find"]],
+  "formatter:split_text": [["text", "Input Text"]],
+  "formatter:shorten_text": [["text", "Input Text"], ["maxLength", "Maximum Length"]],
+  "formatter:clean_text": [["text", "Input Text"]],
+  "formatter:default_value": [["text", "Value"], ["fallback", "Use This When Empty"]],
+  "formatter:find_in_text": [["text", "Input Text"]],
   "math:calculate": [["valueA", "First Number"], ["valueB", "Second Number / Precision"]],
+  "math:percentage": [["value", "Number"], ["percent", "Percent"]],
+  "math:format_number": [["value", "Number"]],
+  "dates:add_time": [["amount", "Amount"]],
+  "dates:date_difference": [["endDate", "End Date"]],
+  "dates:convert_timezone": [],
+  "data:lookup": [["value", "Value to Look Up"], ["table", "Lookup Table"]],
+  "data:json_value": [["json", "JSON Text"], ["path", "Path"]],
+  "discord:send_message": [["webhookUrl", "Webhook URL"], ["text", "Message Text"]],
 };
 
 const filled = (v) => v !== undefined && v !== null && String(v).trim() !== "";

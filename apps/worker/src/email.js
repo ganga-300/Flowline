@@ -1,5 +1,5 @@
 /**
- * Sends the few emails Flowline needs: password reset, "a Flow failed", "reconnect an account".
+ * Sends the few emails Flowline needs: sign-up confirmation, password reset, "a Flow failed", "reconnect an account".
  * Used by the API (password reset) and the worker (alerts).
  *
  * With RESEND_API_KEY set, mail goes through Resend's HTTP API (no SDK). Without it (local
@@ -28,7 +28,7 @@ async function sendEmail({ to, subject, text, html }, { env = process.env, fetch
 
   if (!env.RESEND_API_KEY) {
     if (env.NODE_ENV === "production") {
-      if (!warnedNoKey) log.warn("[email] RESEND_API_KEY is not set: emails (password reset, alerts) are not sent.");
+      if (!warnedNoKey) log.warn("[email] RESEND_API_KEY is not set: emails (sign-up confirmation, password reset, alerts) are not sent.");
       warnedNoKey = true;
       return { sent: false, error: "email is not configured" };
     }
@@ -78,6 +78,20 @@ ${footer ? `<p style="margin:22px 0 0;font-size:12px;line-height:1.5;color:#6b6f
 
 const ALERTS_FOOTER = "You get these emails because email alerts are on. Turn them off in Settings.";
 
+function confirmEmailEmail({ confirmUrl }) {
+  return {
+    subject: "Confirm your email to start using Flowline",
+    ...layout({
+      heading: "Confirm your email",
+      paragraphs: [
+        "You're one step away: open the link and enter the password you signed up with, and your Flowline account is created.",
+        "The link works once and expires in 24 hours. If you didn't sign up, ignore this email and no account is created.",
+      ],
+      button: { label: "Confirm my email", href: confirmUrl },
+    }),
+  };
+}
+
 function passwordResetEmail({ resetUrl }) {
   return {
     subject: "Reset your Flowline password",
@@ -120,4 +134,4 @@ function reconnectEmail({ appName, account, appsUrl, settingsUrl }) {
   };
 }
 
-module.exports = { sendEmail, appUrl, passwordResetEmail, flowFailedEmail, reconnectEmail, escapeHtml };
+module.exports = { sendEmail, appUrl, confirmEmailEmail, passwordResetEmail, flowFailedEmail, reconnectEmail, escapeHtml };

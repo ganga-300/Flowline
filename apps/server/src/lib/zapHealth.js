@@ -28,9 +28,8 @@ function brokenConnections(zap) {
 
 /** The list shape: the Flow with its trigger, latest run and broken accounts (no step rows). */
 function zapListItem(zap) {
-  const item = { ...zap, lastRun: zap.runs?.[0] || null, brokenConnections: brokenConnections(zap) };
+  const item = { ...zap, brokenConnections: brokenConnections(zap) };
   delete item.steps;
-  delete item.runs;
   return item;
 }
 
