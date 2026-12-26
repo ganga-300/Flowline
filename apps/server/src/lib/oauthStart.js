@@ -7,6 +7,7 @@
 const { allowedOrigins } = require("../config");
 const { safeReturnUrl, verifyOAuthTicket } = require("./authTokens");
 const { sessionUserId } = require("./session");
+const { createOneTimeStore } = require("./oneTime");
 
 /** The frontend URL for `returnUrl` (any unsafe value becomes /connections) with query params added. */
 function frontendUrl(returnUrl, params) {
@@ -19,16 +20,8 @@ function redirectWithError(res, returnUrl, message) {
   return res.redirect(frontendUrl(returnUrl, { error: message }));
 }
 
-// Tickets already used, until they expire (one-minute tickets, one API process). A ticket
-// works once: a copy from browser history or a log is useless.
-const usedTickets = new Map(); // jti -> expiry (ms)
-
-function useTicketOnce(jti, expSeconds, now = Date.now()) {
-  for (const [id, exp] of usedTickets) if (exp < now) usedTickets.delete(id);
-  if (usedTickets.has(jti)) return false;
-  usedTickets.set(jti, expSeconds * 1000);
-  return true;
-}
+// A ticket works once: a copy from browser history or a log is useless.
+const useTicketOnce = createOneTimeStore();
 
 /**
  * Like requireAuth, for the start routes: the browser arrives with ?ticket= (a one-minute,

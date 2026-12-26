@@ -8,6 +8,8 @@ const SESSION = "session";
 const OAUTH_STATE = "oauth_state";
 const OAUTH_TICKET = "oauth_ticket";
 const OAUTH_TICKET_TTL_SECONDS = 60;
+const SIGN_IN_STATE = "sign_in_state";
+const SIGN_IN_CODE = "sign_in_code";
 
 /**
  * tokenVersion: the user's current version (User.tokenVersion). Changing the password,
@@ -60,6 +62,28 @@ function verifyOAuthState(state, provider) {
   return decoded;
 }
 
+// "Continue with Google / GitHub / Slack" (lib/signInProviders.js): the state that goes through
+// the provider, and the one-minute code the browser exchanges for a login token.
+function signSignInState({ provider, challenge }) {
+  return jwt.sign({ provider, challenge, nonce: crypto.randomBytes(16).toString("hex"), typ: SIGN_IN_STATE }, process.env.JWT_SECRET, { expiresIn: "15m" });
+}
+
+function verifySignInState(state, provider) {
+  const decoded = jwt.verify(state, process.env.JWT_SECRET);
+  if (decoded.typ !== SIGN_IN_STATE || decoded.provider !== provider) throw new Error("Not a sign-in state for this app");
+  return decoded;
+}
+
+function signSignInCode({ userId, challenge }) {
+  return jwt.sign({ userId, challenge, typ: SIGN_IN_CODE, jti: crypto.randomBytes(12).toString("hex") }, process.env.JWT_SECRET, { expiresIn: 60 });
+}
+
+function verifySignInCode(code) {
+  const decoded = jwt.verify(code, process.env.JWT_SECRET);
+  if (decoded.typ !== SIGN_IN_CODE) throw new Error("Not a sign-in code");
+  return decoded;
+}
+
 /**
  * Where to send the user after connecting an app: a path on the frontend, which callbacks
  * append to the frontend origin. Anything else (`//host`, `/\host`, `@host`, control
@@ -70,4 +94,4 @@ function safeReturnUrl(value) {
   return ok ? value : "/connections";
 }
 
-module.exports = { signSessionToken, verifySessionToken, signOAuthTicket, verifyOAuthTicket, signOAuthState, verifyOAuthState, safeReturnUrl, OAUTH_TICKET_TTL_SECONDS };
+module.exports = { signSignInState, verifySignInState, signSignInCode, verifySignInCode, signSessionToken, verifySessionToken, signOAuthTicket, verifyOAuthTicket, signOAuthState, verifyOAuthState, safeReturnUrl, OAUTH_TICKET_TTL_SECONDS };

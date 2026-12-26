@@ -1,6 +1,5 @@
-import { ArrowRight } from "lucide-react";
-import { Button } from "@/components/ui";
 import { ScenicBackground } from "./ScenicBackground";
+import { SignedInActions } from "./SignedInActions";
 
 export function FinalCta() {
   return (
@@ -11,9 +10,8 @@ export function FinalCta() {
         <div className="relative px-6 py-24 text-center sm:py-32">
           <h2 className="heading-display mx-auto max-w-2xl text-4xl text-ink sm:text-6xl">Let the next step take care of itself.</h2>
           <p className="mx-auto mt-4 max-w-md text-base text-ink-muted">Connect your apps and build your first Flow in a few minutes.</p>
-          <div className="mt-8 flex justify-center gap-3">
-            <Button href="/signup" size="lg" rightIcon={<ArrowRight className="size-4" />}>Create your account</Button>
-            <Button href="/demo" size="lg" variant="outline" className="bg-white/70">Try the live demo</Button>
+          <div className="mt-8 flex flex-wrap justify-center gap-3">
+            <SignedInActions signUpLabel="Create your account" />
           </div>
         </div>
       </div>

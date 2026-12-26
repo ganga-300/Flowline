@@ -3,6 +3,9 @@ import { slackIntegration } from "./slack";
 import { githubIntegration } from "./github";
 import { formatterIntegration } from "./formatter";
 import { mathIntegration } from "./math";
+import { datesIntegration } from "./dates";
+import { dataIntegration } from "./data";
+import { discordIntegration } from "./discord";
 
 /**
  * Registry map of all available integrations indexed by provider ID
@@ -19,8 +22,8 @@ export const integrations = {
  */
 export const integrationsList = Object.values(integrations);
 
-/** Built-in apps that need no account (the worker runs them itself). */
-export const utilityIntegrations = [formatterIntegration, mathIntegration];
+/** Apps and tools that need no connected account. */
+export const utilityIntegrations = [discordIntegration, formatterIntegration, mathIntegration, datesIntegration, dataIntegration];
 
 /** Every app an action step can use: connected apps, then the built-in ones. */
 export const actionAppsList = [...integrationsList, ...utilityIntegrations];

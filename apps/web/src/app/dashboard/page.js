@@ -7,6 +7,7 @@ import { authFetch } from "@/lib/api";
 import { AppShell, PageHeader } from "@/components/layout";
 import { Alert, Button, Modal, Toast } from "@/components/ui";
 import { ZapCard, ZapCardSkeleton } from "@/features/zaps/ZapCard";
+import { DraftList } from "@/features/zaps/DraftList";
 import { accountName, accountsNeedingReconnect, reconnectBanner } from "@/features/zaps/zapHealth";
 import { GettingStarted } from "@/features/templates/GettingStarted";
 import { TemplateGrid, TemplateRow } from "@/features/templates/TemplateCards";
@@ -23,6 +24,8 @@ export default function DashboardPage() {
   const [isDeleting, setIsDeleting] = useState(false);
   // For the getting-started checklist: undefined while loading, null if it couldn't be loaded.
   const [connections, setConnections] = useState(undefined);
+  const [drafts, setDrafts] = useState([]);
+  const [draftToDelete, setDraftToDelete] = useState(null);
   const toastTimer = useRef(null);
 
   const showToast = useCallback((tone, message, ms = 5000, href = null) => {
@@ -62,6 +65,9 @@ export default function DashboardPage() {
         setConnections(res.ok && Array.isArray(data.connections) ? data.connections : null);
       })
       .catch(() => setConnections(null));
+    authFetch("/drafts")
+      .then(async (res) => res.ok && setDrafts((await res.json()).drafts || []))
+      .catch(() => {}); // the Flows list already says when the server can't be reached
     return () => clearTimeout(toastTimer.current);
   }, [loadZaps]);
 
@@ -95,8 +101,18 @@ export default function DashboardPage() {
     }
   };
 
-  const handleToggle = async (zap) => {
-    const nextStatus = zap.status === "ENABLED" ? "DISABLED" : "ENABLED";
+  // Pausing cancels runs that are waiting, so it asks first; turning on doesn't.
+  const [pauseTarget, setPauseTarget] = useState(null);
+  const [isPausing, setIsPausing] = useState(false);
+  const handleToggle = (zap) => (zap.status === "ENABLED" ? setPauseTarget(zap) : setStatus(zap, "ENABLED"));
+  const confirmPause = async () => {
+    setIsPausing(true);
+    await setStatus(pauseTarget, "DISABLED");
+    setIsPausing(false);
+    setPauseTarget(null);
+  };
+
+  const setStatus = async (zap, nextStatus) => {
     try {
       const res = await authFetch(`/zaps/${zap.id}`, { method: "PATCH", body: JSON.stringify({ status: nextStatus }) });
       if (!res.ok) {
@@ -131,6 +147,20 @@ export default function DashboardPage() {
       setDeleteTarget(null);
     } catch (err) {
       showToast("danger", err.message || "Failed to delete Flow");
+    } finally {
+      setIsDeleting(false);
+    }
+  };
+
+  const confirmDeleteDraft = async () => {
+    setIsDeleting(true);
+    try {
+      const res = await authFetch(`/drafts/${draftToDelete.id}`, { method: "DELETE" });
+      if (!res.ok) throw new Error("Couldn't delete the draft");
+      setDrafts((prev) => prev.filter((d) => d.id !== draftToDelete.id));
+      setDraftToDelete(null);
+    } catch (err) {
+      showToast("danger", err instanceof TypeError ? "Can't reach the Flowline server right now." : err.message);
     } finally {
       setIsDeleting(false);
     }
@@ -174,6 +204,8 @@ export default function DashboardPage() {
         </Alert>
       )}
 
+      {!isLoading && <DraftList drafts={drafts} onDelete={setDraftToDelete} />}
+
       {isLoading ? (
         <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
           {[0, 1, 2].map((i) => <ZapCardSkeleton key={i} />)}
@@ -204,6 +236,19 @@ export default function DashboardPage() {
       )}
 
       <Modal
+        open={Boolean(pauseTarget)}
+        onClose={() => !isPausing && setPauseTarget(null)}
+        title={`Pause "${pauseTarget?.zapName || "this Flow"}"?`}
+        description="It stops reacting to new events, and runs that haven't started yet are cancelled. You can turn it on again at any time."
+        footer={
+          <>
+            <Button variant="secondary" onClick={() => setPauseTarget(null)} disabled={isPausing}>Cancel</Button>
+            <Button onClick={confirmPause} loading={isPausing}>Pause Flow</Button>
+          </>
+        }
+      />
+
+      <Modal
         open={Boolean(deleteTarget)}
         onClose={() => !isDeleting && setDeleteTarget(null)}
         title={`Delete "${deleteTarget?.zapName || "this Flow"}"?`}
@@ -212,6 +257,19 @@ export default function DashboardPage() {
           <>
             <Button variant="secondary" onClick={() => setDeleteTarget(null)} disabled={isDeleting}>Cancel</Button>
             <Button variant="danger" onClick={confirmDelete} loading={isDeleting}>Delete Flow</Button>
+          </>
+        }
+      />
+
+      <Modal
+        open={Boolean(draftToDelete)}
+        onClose={() => !isDeleting && setDraftToDelete(null)}
+        title={`Delete the draft "${draftToDelete?.name}"?`}
+        description={draftToDelete?.zapId ? "Your unpublished changes are deleted. The published Flow keeps running as it is." : "This Flow was never published, so nothing of it is kept. This can't be undone."}
+        footer={
+          <>
+            <Button variant="secondary" onClick={() => setDraftToDelete(null)} disabled={isDeleting}>Cancel</Button>
+            <Button variant="danger" onClick={confirmDeleteDraft} loading={isDeleting}>Delete draft</Button>
           </>
         }
       />

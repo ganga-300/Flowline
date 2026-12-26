@@ -12,24 +12,26 @@ export function buildOAuthStartUrl({ apiBase = API_BASE_URL, provider, ticket, r
 }
 
 /**
- * Gets a ticket (POST /connections/oauth-ticket) and sends the browser to the start URL.
- * Resolves false if the user isn't signed in or the ticket couldn't be had.
+ * Gets a ticket (POST /connections/oauth-ticket) and returns the start URL with it, or null
+ * if the user isn't signed in or the ticket couldn't be had.
  */
-export async function startOAuth(provider, returnPath) {
-  if (typeof window === "undefined" || !localStorage.getItem("flowline_token")) return false;
+export async function requestOAuthStartUrl(provider, returnPath) {
+  if (typeof window === "undefined" || !localStorage.getItem("flowline_token")) return null;
   try {
     const res = await authFetch("/connections/oauth-ticket", { method: "POST" });
     const data = await res.json().catch(() => ({}));
-    if (!res.ok || !data.ticket) return false;
-    window.location.href = buildOAuthStartUrl({
-      provider,
-      ticket: data.ticket,
-      returnPath: returnPath ?? window.location.pathname + window.location.search,
-    });
-    return true;
+    return res.ok && data.ticket ? buildOAuthStartUrl({ provider, ticket: data.ticket, returnPath }) : null;
   } catch {
-    return false;
+    return null;
   }
+}
+
+/** Sends this tab to the app's sign-in page. Resolves false if that couldn't start. */
+export async function startOAuth(provider, returnPath) {
+  const url = await requestOAuthStartUrl(provider, returnPath ?? window.location.pathname + window.location.search);
+  if (!url) return false;
+  window.location.href = url;
+  return true;
 }
 
 /** Reads ?connected= / ?error= after an OAuth round trip. */

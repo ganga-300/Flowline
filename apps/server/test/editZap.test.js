@@ -22,6 +22,7 @@ function reset() {
       { id: "s2", zapId: "z1", type: "ACTION", name: "Comment", order: 1, connectionId: "c_gh", parentStepId: null, config: { provider: "github", action: "add_comment", ref: "step-2", config: {} } },
     ],
     stepExecution: [{ id: "e1", stepId: "s1" }, { id: "e2", stepId: "s2" }],
+    flowDraft: [],
     connection: [{ id: "c_gh", userId: "alice" }, { id: "c_sl", userId: "alice" }, { id: "c_bob", userId: "bob" }],
   };
 }
@@ -52,7 +53,7 @@ const model = (name) => ({
     return { count: gone.length };
   },
 });
-const prisma = { zap: model("zap"), trigger: model("trigger"), step: model("step"), connection: model("connection") };
+const prisma = { zap: model("zap"), trigger: model("trigger"), step: model("step"), connection: model("connection"), flowDraft: model("flowDraft") };
 prisma.$transaction = async (fn) => fn(prisma);
 stub(path.join(__dirname, "../src/prismaClient.js"), prisma);
 stub(path.join(__dirname, "../src/Queue.js"), { zapExecutionQueue: { add: async () => {} } });

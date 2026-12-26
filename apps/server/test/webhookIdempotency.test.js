@@ -94,7 +94,7 @@ test("identical events with different delivery ids both run; a redelivery with t
 test("without a delivery id, an identical body only dedupes within a short window", () => {
   const t0 = 1_700_000_000_000 - (1_700_000_000_000 % DEDUPE_WINDOW_MS);
   const key = (now) => webhookIdempotencyKey("t1", { headers: {}, payload: { a: 1 }, now });
-  assert.equal(key(t0), key(t0 + 60_000), "a quick retry is the same event");
+  assert.equal(key(t0), key(t0 + DEDUPE_WINDOW_MS - 1), "a quick retry is the same event");
   assert.notEqual(key(t0), key(t0 + DEDUPE_WINDOW_MS), "the same body later is a new event");
   assert.notEqual(key(t0), webhookIdempotencyKey("t1", { headers: {}, payload: { a: 2 }, now: t0 }));
 });

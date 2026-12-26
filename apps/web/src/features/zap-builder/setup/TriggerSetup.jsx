@@ -13,14 +13,14 @@ import { SlackChannelSelect } from "./SlackChannelSelect";
 import { WebhookUrl } from "./WebhookUrl";
 
 const HOW_IT_WORKS = {
-  webhook: "Every POST request to this Flow's URL starts a run, with the request body as the trigger data.",
+  webhook: "Every request to this Flow's URL starts a run. POST, PUT and PATCH send the data as the body; GET sends it in the URL, like ?name=Ada.",
   gmail: "Flowline checks your inbox about every 5 minutes. Each new email that matches the search starts a run with the sender, subject and body.",
   slack: "Flowline checks the channel about every 5 minutes. Each new message starts a run with the text, the author and the channel.",
   github: "Flowline checks the repository about every 5 minutes. Each new issue or push starts a run with its details.",
 };
 
 /** Setup tab for the trigger: app, event, account and app-specific options. */
-export function TriggerSetup({ draft, updateDraft, setSampleData }) {
+export function TriggerSetup({ draft, updateDraft, setSampleData, webhookToken, isEditing, saveFailed }) {
   const config = draft.config || {};
   // A new Flow starts with no app picked, so nothing is chosen for the user.
   const provider = config.provider ? getTriggerProviderOrDefault(config.provider) : null;
@@ -76,7 +76,7 @@ export function TriggerSetup({ draft, updateDraft, setSampleData }) {
         </Field>
       )}
 
-      {provider?.id === "webhook" && <WebhookUrl token={draft.webhookToken} />}
+      {provider?.id === "webhook" && <WebhookUrl token={webhookToken} isEditing={isEditing} saveFailed={saveFailed} />}
 
       {["github", "gmail", "slack"].includes(provider?.id) && (
         <div id="stage-account" className="scroll-mt-4">

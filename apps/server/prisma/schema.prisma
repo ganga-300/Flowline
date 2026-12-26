@@ -102,6 +102,7 @@ model Zap {
   steps       Step[]
   runs        ZapRun[]
   alerts      Alert[]
+  drafts      FlowDraft[]
   userId String
   user   User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
@@ -253,8 +254,12 @@ model StepExecution {
 model User {
   id        String   @id @default(cuid())
   email     String   @unique
-  password  String
+  // bcrypt hash. Null for accounts that only sign in with Google, GitHub or Slack.
+  password  String?
   createdAt DateTime @default(now())
+  // When this person proved they own the address (signup link, password reset link, or a
+  // sign-in provider). Null only for accounts from before signup needed a link.
+  emailVerifiedAt DateTime?
   // Email me when a Flow fails or an account needs reconnecting (Settings).
   emailAlerts  Boolean @default(true)
   // Part of every login token; bumping it (password change, "log out everywhere",
@@ -264,6 +269,57 @@ model User {
   connections Connection[]
   alerts    Alert[]
   passwordResets PasswordResetToken[]
+  identities AuthIdentity[]
+  drafts     FlowDraft[]
+}
+
+// "Continue with Google / GitHub / Slack": which outside account signs in to which user.
+// providerUserId is the provider's permanent id; usernames and emails can change.
+model AuthIdentity {
+  id             String   @id @default(cuid())
+  provider       String
+  providerUserId String
+  userId         String
+  user           User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  createdAt      DateTime @default(now())
+
+  @@unique([provider, providerUserId])
+  @@index([userId])
+}
+
+// A signup waiting for its emailed link. The User row is created only when the link is
+// opened, so an address nobody can read never becomes an account.
+model PendingSignup {
+  id           String   @id @default(cuid())
+  email        String   @unique
+  passwordHash String
+  tokenHash    String   @unique // SHA-256; the token itself is only in the email
+  expiresAt    DateTime
+  createdAt    DateTime @default(now())
+
+  @@index([expiresAt])
+}
+
+// The builder's autosaved work: a Flow not published yet (zapId null), or unpublished edits
+// to a published one. Deleted when it is published or discarded.
+model FlowDraft {
+  id              String    @id @default(cuid())
+  userId          String
+  user            User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  zapId           String?
+  zap             Zap?      @relation(fields: [zapId], references: [id], onDelete: Cascade)
+  name            String
+  data            Json
+  // A new Flow's webhook URL exists from its first draft save, so it can be tested before
+  // publishing (which keeps the same URL). The last request it received is the sample.
+  webhookToken    String?   @unique
+  webhookSample   Json?
+  webhookSampleAt DateTime?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  @@unique([userId, zapId]) // one draft of edits per Flow (new Flows: zapId null, any number)
+  @@index([zapId])
 }
 
 // A "forgot password" link. Only a SHA-256 hash of the token is stored; it works once,

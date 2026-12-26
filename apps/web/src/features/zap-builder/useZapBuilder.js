@@ -11,6 +11,9 @@ import { getIntegrationAction } from "@/integrations";
 import * as tree from "@/lib/stepTree";
 import { saveBuilderDraft, consumeBuilderDraft, clearBuilderDraft, applyConnectionToDraft } from "@/lib/builderDraft";
 import { getTemplate } from "@/features/templates/templates";
+import { createAutosaver } from "@/lib/autosave";
+import { createDraftStore } from "@/lib/draftStore";
+import { onConnection } from "@/lib/connectTab";
 import { createStep } from "./stepTypes";
 
 const PROVIDER_NAMES = { gmail: "Gmail", slack: "Slack", github: "GitHub" };
@@ -61,7 +64,24 @@ export function useZapBuilder(zapId) {
   const [notice, setNotice] = useState(null);
   // What was last loaded or published, to tell whether there are unsaved changes.
   const [baseline, setBaseline] = useState(null);
-  const leavingRef = useRef(false); // set once published, so leaving doesn't warn
+  const leavingRef = useRef(false); // set once published or discarded: nothing more is saved
+
+  // The autosaved draft on the server: { id, webhookToken? }, null until the first change.
+  const [savedDraft, setSavedDraft] = useState(null);
+  const [saveState, setSaveState] = useState("idle"); // idle | pending | saving | saved | error
+  const [draftStore] = useState(() =>
+    createDraftStore({
+      fetchApi: authFetch,
+      zapId,
+      onChange: setSavedDraft,
+      // A reload, or the browser's history, comes back to this draft.
+      // (Not if the save finished after leaving the builder.)
+      onCreated: (d) => {
+        if (!zapId && window.location.pathname === "/flows/new") window.history.replaceState(null, "", `/flows/new?draft=${d.id}`);
+      },
+    })
+  );
+  const [autosaver] = useState(() => createAutosaver({ save: draftStore.save, onState: setSaveState }));
 
   // Same shape as the payload the worker receives, so {{trigger.*}} paths match real runs.
   const [sampleData, setSampleData] = useState(() => getPlaceholderSample("webhook", "catch_hook"));
@@ -78,6 +98,7 @@ export function useZapBuilder(zapId) {
     const connected = urlParams.get("connected");
     const connectionIdParam = urlParams.get("connectionId");
     const errorParam = urlParams.get("error");
+    const draftParam = zapId ? null : urlParams.get("draft");
     const isOAuthReturn = Boolean((connected && connectionIdParam) || errorParam);
 
     // Only a return from OAuth restores a saved draft, and only into the same Flow.
@@ -87,7 +108,7 @@ export function useZapBuilder(zapId) {
       restored = applyConnectionToDraft(restored, connected, connectionIdParam);
     }
     // A restored draft wins over the template it may have started from.
-    const template = !zapId && !restored ? getTemplate(urlParams.get("template")) : null;
+    const template = !zapId && !restored && !draftParam ? getTemplate(urlParams.get("template")) : null;
     const fromTemplate = template ? template.build() : null;
 
     queueMicrotask(() => {
@@ -96,6 +117,7 @@ export function useZapBuilder(zapId) {
         if (restored.trigger) setTrigger(restored.trigger);
         if (Array.isArray(restored.steps)) setSteps(restored.steps);
         if (restored.sampleData) setSampleData(restored.sampleData);
+        if (restored.savedDraft) draftStore.set(restored.savedDraft);
         if (restored.panelDraft && restored.activePanel) {
           setDraft(restored.panelDraft);
           setPanel(restored.activePanel);
@@ -120,7 +142,7 @@ export function useZapBuilder(zapId) {
           setNotice(`Started from the "${template.title}" template. Finish the steps marked Needs setup.`);
         }
       }
-      if (restored || !zapId) {
+      if (restored || (!zapId && !draftParam)) {
         setIsLoadingZap(false);
         setRestoreDone(true);
         // The starting point (empty or the template) is the baseline, so leaving untouched doesn't warn.
@@ -132,9 +154,47 @@ export function useZapBuilder(zapId) {
       }
     });
 
-    if (isOAuthReturn) window.history.replaceState({}, document.title, window.location.pathname);
+    if (isOAuthReturn) {
+      window.history.replaceState({}, document.title, window.location.pathname + (draftParam ? `?draft=${encodeURIComponent(draftParam)}` : ""));
+    }
+
+    // Puts a saved draft on the canvas.
+    const applyDraft = (saved) => {
+      const { trigger: t, steps: s } = saved.data;
+      draftStore.set({ id: saved.id, webhookToken: saved.webhookToken });
+      setZapName(saved.name);
+      setTrigger(t);
+      setSteps(s);
+      setSampleData(getPlaceholderSample(t.config?.provider || "webhook", t.config?.event || "catch_hook", t.config?.repo));
+      setSaveState("saved");
+    };
+    const failed = (err) =>
+      setLoadError({
+        notFound: err.status === 404 || err.status === 400,
+        isDraft: Boolean(draftParam),
+        message: err instanceof TypeError ? "Can't reach the Flowline server right now." : err.message,
+      });
+
+    if (draftParam && !restored) {
+      authFetch(`/drafts/${encodeURIComponent(draftParam)}`)
+        .then(async (res) => {
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok || !data.draft) throw Object.assign(new Error(data.error || `Could not load this draft (${res.status})`), { status: res.status });
+          applyDraft(data.draft);
+          setBaseline(snapshot("Untitled Flow", initialTrigger(), initialSteps()));
+        })
+        .catch(failed)
+        .finally(() => {
+          setIsLoadingZap(false);
+          setRestoreDone(true);
+        });
+    }
 
     if (zapId && !restored) {
+      // Unpublished edits from last time, if any. Failing to load them doesn't block editing.
+      const draftRequest = authFetch(`/drafts/for/${zapId}`)
+        .then(async (res) => (res.ok ? (await res.json()).draft : null))
+        .catch(() => null);
       authFetch(`/zaps/${zapId}`)
         .then(async (res) => {
           const data = await res.json().catch(() => ({}));
@@ -147,27 +207,27 @@ export function useZapBuilder(zapId) {
           setSteps(loaded.steps);
           setSampleData(getPlaceholderSample(loaded.trigger.config?.provider, loaded.trigger.config?.event, loaded.trigger.config?.repo));
           setBaseline(snapshot(loaded.zapName, loaded.trigger, loaded.steps));
+          const edits = await draftRequest;
+          if (edits) {
+            applyDraft(edits);
+            setNotice("Picked up your unpublished changes.");
+          }
         })
-        .catch((err) =>
-          setLoadError({
-            notFound: err.status === 404 || err.status === 400,
-            message: err instanceof TypeError ? "Can't reach the Flowline server right now." : err.message,
-          })
-        )
+        .catch(failed)
         .finally(() => {
           setIsLoadingZap(false);
           setRestoreDone(true);
         });
     }
-  }, [zapId, setError]);
+  }, [zapId, setError, draftStore]);
 
   // Keep the in-progress Flow in sessionStorage so the full-page OAuth redirect
   // started by "Connect account" doesn't wipe it. Starts only after the restore check above.
   useEffect(() => {
     if (!restoreDone) return;
     if (published || loadError) return;
-    saveBuilderDraft({ editingZapId: zapId, zapName, trigger, steps, activePanel: panel, panelDraft: draft, panelOrigin, sampleData, baseline });
-  }, [restoreDone, zapId, zapName, trigger, steps, panel, draft, panelOrigin, sampleData, baseline, published, loadError]);
+    saveBuilderDraft({ editingZapId: zapId, zapName, trigger, steps, activePanel: panel, panelDraft: draft, panelOrigin, sampleData, baseline, savedDraft });
+  }, [restoreDone, zapId, zapName, trigger, steps, panel, draft, panelOrigin, sampleData, baseline, published, loadError, savedDraft]);
 
   // ── Drawer ──
   const openTrigger = useCallback(() => {
@@ -203,24 +263,10 @@ export function useZapBuilder(zapId) {
 
   // Apply the drawer's draft to the trigger or step it belongs to.
   const commitDraft = useCallback(() => {
-    if (!draft || !panel) return { trigger, steps };
-    if (panel.target === "trigger") {
-      const next = { ...draft, isConfigured: true };
-      setTrigger(next);
-      return { trigger: next, steps };
-    }
-    // Containers keep the steps drawn on the canvas; the drawer only edits their settings
-    // (and, for Paths, each path's name and rule).
-    const nextSteps = tree.updateStep(steps, panel.stepId, (current) => ({
-      ...draft,
-      isConfigured: true,
-      ...(current.type === "LOOP" && { steps: current.steps || [] }),
-      ...(draft.paths && {
-        paths: draft.paths.map((p) => ({ ...p, steps: current.paths?.find((c) => c.id === p.id)?.steps || [] })),
-      }),
-    }));
-    setSteps(nextSteps);
-    return { trigger, steps: nextSteps };
+    const next = withDrawer({ trigger, steps }, panel, draft);
+    if (next.trigger !== trigger) setTrigger(next.trigger);
+    if (next.steps !== steps) setSteps(next.steps);
+    return next;
   }, [draft, panel, trigger, steps]);
 
   const savePanel = useCallback(() => {
@@ -285,23 +331,27 @@ export function useZapBuilder(zapId) {
   }, [steps, sampleData]);
 
   // ── Testing ──
-  const fetchSample = useCallback(async () => {
-    setIsFetchingSample(true);
-    setSampleStatus(null);
+  // quiet: the test tab listening for the first webhook request; only a result shows.
+  const fetchSample = useCallback(async ({ quiet = false } = {}) => {
+    if (!quiet) {
+      setIsFetchingSample(true);
+      setSampleStatus(null);
+    }
     try {
       const provider = draft?.config?.provider || "webhook";
       if (provider === "webhook") {
-        // Webhooks: the last request this Flow actually received (only once it's published).
-        if (!draft?.id) return;
-        const res = await authFetch(`/zaps/test-step/sample/${draft.id}`);
+        // Webhooks: the last request this URL actually received, published or still a draft.
+        const path = draft?.webhookToken ? `/zaps/test-step/sample/${draft.id}` : savedDraft?.webhookToken ? `/drafts/${savedDraft.id}/sample` : null;
+        if (!path) return;
+        const res = await authFetch(path);
         const data = await res.json().catch(() => ({}));
         if (!res.ok) throw new Error(data.error || "Couldn't load the last request");
         if (data.sample) {
           setSampleData(data.sample);
           const when = data.receivedAt ? new Date(data.receivedAt).toLocaleString() : null;
           setSampleStatus({ tone: "success", message: `Showing the last request this Flow received${when ? ` (${when})` : ""}.` });
-        } else {
-          setSampleStatus({ tone: "info", message: "No requests yet. Send a POST request with a JSON body to the webhook URL, then check again." });
+        } else if (!quiet) {
+          setSampleStatus({ tone: "info", message: "No requests yet. Send a request to the webhook URL; it shows up here by itself." });
         }
         return;
       }
@@ -321,11 +371,12 @@ export function useZapBuilder(zapId) {
         setSampleStatus({ tone: "success", message: `Loaded a real record from ${PROVIDER_NAMES[provider] || provider}.` });
       }
     } catch (err) {
+      if (quiet) return;
       setSampleStatus({ tone: "danger", message: err instanceof TypeError ? "Can't reach the Flowline server right now." : err.message });
     } finally {
-      setIsFetchingSample(false);
+      if (!quiet) setIsFetchingSample(false);
     }
-  }, [draft]);
+  }, [draft, savedDraft]);
 
   const testStep = useCallback(async () => {
     setIsTesting(true);
@@ -376,9 +427,15 @@ export function useZapBuilder(zapId) {
     setAskName(false);
     if (name !== undefined) setZapName(finalName);
     setIsPublishing(true);
+    // No draft save may land after publishing: it would bring the draft back.
+    await autosaver.stop();
     try {
-      const payload = toZapPayload({ zapName: finalName, trigger: current.trigger, steps: current.steps });
-      const res = await authFetch(zapId ? `/flows/${zapId}` : "/zaps", {
+      const draftId = draftStore.get()?.id;
+      const payload = {
+        ...toZapPayload({ zapName: finalName, trigger: current.trigger, steps: current.steps }),
+        ...(!zapId && draftId && { draftId }), // publishing it keeps its webhook URL
+      };
+      const res = await authFetch(zapId ? `/zaps/${zapId}` : "/zaps", {
         method: zapId ? "PUT" : "POST",
         body: JSON.stringify(payload),
       });
@@ -387,34 +444,122 @@ export function useZapBuilder(zapId) {
       clearBuilderDraft();
       setBaseline(snapshot(finalName, current.trigger, current.steps));
       leavingRef.current = true;
+      draftStore.set(null);
+      setSaveState("idle");
       closePanel();
       // A new Flow shows what happens next (its webhook URL, when it runs); edits go back.
       if (zapId || !data.zap) router.push("/dashboard");
       else setPublished(data.zap);
     } catch (err) {
       setError(err instanceof TypeError ? "Can't reach the Flowline server right now." : err.message || "Couldn't save this Flow.");
+      autosaver.resume();
+      autosaver.push({ zapName: finalName, trigger: current.trigger, steps: current.steps });
     } finally {
       setIsPublishing(false);
     }
-  }, [commitDraft, closePanel, zapId, zapName, router, setError]);
+  }, [commitDraft, closePanel, zapId, zapName, router, setError, autosaver, draftStore]);
 
-  // ── Unsaved changes ──
+  // ── Autosave ──
   const isDirty = useMemo(
     () =>
       baseline !== null &&
       (snapshot(zapName, trigger, steps) !== baseline || Boolean(panel && draft && JSON.stringify(draft) !== panelOrigin)),
     [baseline, panel, draft, panelOrigin, zapName, trigger, steps]
   );
+  // A webhook trigger needs its draft saved to have a URL to show, even with nothing changed yet.
+  const needsWebhookUrl = !zapId && !savedDraft && panel?.target === "trigger" && draft?.config?.provider === "webhook";
+  const lastSavedRef = useRef(null); // text of what was last handed to the autosaver
   useEffect(() => {
-    if (!isDirty) return;
+    if (!restoreDone || isPublishing || published || loadError || leavingRef.current) return;
+    if (!isDirty && !savedDraft && !needsWebhookUrl) return;
+    const drawerChanged = panel && draft && JSON.stringify(draft) !== panelOrigin;
+    const value = { zapName, ...(drawerChanged ? withDrawer({ trigger, steps }, panel, draft) : { trigger, steps }) };
+    const text = JSON.stringify(value);
+    // Opening an existing draft isn't a change to save.
+    if (lastSavedRef.current === null && savedDraft && !drawerChanged) {
+      lastSavedRef.current = text;
+      return;
+    }
+    if (text === lastSavedRef.current) return;
+    lastSavedRef.current = text;
+    autosaver.push(value);
+  }, [autosaver, restoreDone, isPublishing, published, loadError, isDirty, needsWebhookUrl, savedDraft, zapName, trigger, steps, panel, draft, panelOrigin]);
+
+  // Leaving (another tab, closing, navigating): save what's still waiting right away.
+  useEffect(() => {
+    const flush = () => !leavingRef.current && autosaver.flush({ closing: true });
+    const onHide = () => document.visibilityState === "hidden" && flush();
     const warn = (e) => {
-      if (leavingRef.current) return;
+      // Only when the draft couldn't be saved: then leaving really loses work.
+      if (leavingRef.current || saveState !== "error") return;
       e.preventDefault();
       e.returnValue = "";
     };
+    document.addEventListener("visibilitychange", onHide);
+    window.addEventListener("pagehide", flush);
     window.addEventListener("beforeunload", warn);
-    return () => window.removeEventListener("beforeunload", warn);
-  }, [isDirty]);
+    return () => {
+      document.removeEventListener("visibilitychange", onHide);
+      window.removeEventListener("pagehide", flush);
+      window.removeEventListener("beforeunload", warn);
+    };
+  }, [autosaver, saveState]);
+
+  // Leaving for another page of the app (e.g. the logo) saves right away too.
+  useEffect(
+    () => () => {
+      if (!leavingRef.current) autosaver.flush();
+    },
+    [autosaver]
+  );
+
+  /** Saves what's waiting. -> true if everything on screen is saved. */
+  const saveNow = useCallback(async () => {
+    await autosaver.flush();
+    return !autosaver.hasUnsaved();
+  }, [autosaver]);
+
+  /** Deletes the draft and goes back to the published version, or to the dashboard. */
+  const discardDraft = useCallback(async () => {
+    await autosaver.stop();
+    try {
+      if (draftStore.get()) {
+        const res = await authFetch(`/drafts/${draftStore.get().id}`, { method: "DELETE" });
+        if (!res.ok) throw new Error();
+      }
+    } catch {
+      autosaver.resume();
+      setError("Couldn't discard the draft. Check your connection and try again.");
+      return false;
+    }
+    leavingRef.current = true;
+    clearBuilderDraft();
+    if (zapId) window.location.reload();
+    else router.push("/dashboard");
+    return true;
+  }, [autosaver, draftStore, router, zapId, setError]);
+
+  // ── Accounts connected in another tab ──
+  useEffect(
+    () =>
+      onConnection(({ provider, connectionId, error: failure, startedHere }) => {
+        if (failure) {
+          if (startedHere) setError(failure, "connect");
+          return;
+        }
+        if (!provider || !connectionId) return;
+        const attach = (state) => applyConnectionToDraft(state, provider, connectionId);
+        // Whatever uses this app and has no account yet gets it; the open step does when the
+        // connect button was pressed in it.
+        setTrigger((t) => attach({ trigger: t }).trigger);
+        setSteps((s) => attach({ steps: s }).steps);
+        if (!startedHere) return;
+        setDraft((d) => attach({ panelDraft: d }).panelDraft);
+        setError(null);
+        setNotice(`${PROVIDER_NAMES[provider] || "Account"} connected.`);
+      }),
+    [setError]
+  );
 
   return {
     zapId, isEditing: Boolean(zapId), isLoadingZap, isDirty,
@@ -426,7 +571,27 @@ export function useZapBuilder(zapId) {
     testResult, isTesting, testStep,
     publish, isPublishing, error, errorKind, setError, notice, setNotice,
     askName, setAskName, published, loadError,
+    saveState, saveNow, discardDraft, hasDraft: Boolean(savedDraft),
+    // Published triggers have their own; a new Flow's comes with its draft.
+    webhookToken: draft?.webhookToken || trigger.webhookToken || savedDraft?.webhookToken || null,
   };
+}
+
+/** The Flow with the open drawer's edits applied, as "Save step" would. */
+function withDrawer({ trigger, steps }, panel, draft) {
+  if (!draft || !panel) return { trigger, steps };
+  if (panel.target === "trigger") return { trigger: { ...draft, isConfigured: true }, steps };
+  // Containers keep the steps drawn on the canvas; the drawer only edits their settings
+  // (and, for Paths, each path's name and rule).
+  const nextSteps = tree.updateStep(steps, panel.stepId, (current) => ({
+    ...draft,
+    isConfigured: true,
+    ...(current.type === "LOOP" && { steps: current.steps || [] }),
+    ...(draft.paths && {
+      paths: draft.paths.map((p) => ({ ...p, steps: current.paths?.find((c) => c.id === p.id)?.steps || [] })),
+    }),
+  }));
+  return { trigger, steps: nextSteps };
 }
 
 // Comparable text of what would be saved (ignores the drawer and test state).

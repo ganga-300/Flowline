@@ -1,9 +1,14 @@
 // The drawer's progress strip (App & event → Account → Configure → Test), as pure functions.
 // Each stage: { id, label, done, tab } - tab is where the stage is edited ("setup" | "test").
 
+import { invalidRecipients } from "../../lib/recipients.js";
+
 const OAUTH_APPS = new Set(["github", "gmail", "slack"]);
 
 const filled = (v) => v !== undefined && v !== null && String(v).trim() !== "";
+
+/** Mistyped addresses in an action's recipient fields. */
+const badRecipients = (fields, values) => fields.filter((f) => f.type === "recipients").flatMap((f) => invalidRecipients(values[f.key]));
 
 /** Step kinds that have a Test tab (the others can't be run on their own). */
 export function canTest(isTrigger, type) {
@@ -46,7 +51,9 @@ export function setupStages({ isTrigger, draft, tested = false, getAction = () =
       const fields = getAction(config.provider, config.action)?.fields || [];
       const values = config.config || {};
       // A required field with a default (e.g. a style picker) is filled until it's cleared.
-      const configured = filled(config.action) && fields.filter((f) => f.required).every((f) => filled(values[f.key] ?? f.defaultValue));
+      const configured = filled(config.action) &&
+        fields.filter((f) => f.required).every((f) => filled(values[f.key] ?? f.defaultValue)) &&
+        badRecipients(fields, values).length === 0;
       stages.push({ id: "configure", label: "Configure", done: configured, tab: "setup" });
       return [...stages, test];
     }
@@ -67,7 +74,7 @@ export function setupStages({ isTrigger, draft, tested = false, getAction = () =
   }
 }
 
-const APP_NAMES = { github: "GitHub", gmail: "Gmail", slack: "Slack", formatter: "Formatter", math: "Math" };
+const APP_NAMES = { github: "GitHub", gmail: "Gmail", slack: "Slack", discord: "Discord", formatter: "Formatter", math: "Math", dates: "Date & time", data: "Data" };
 
 /**
  * What still has to be set up before the trigger or step can run, or null when it's ready.
@@ -95,7 +102,9 @@ export function missingSetup({ isTrigger = false, draft, getAction = () => null 
         const missing = (getAction(config.provider, config.action)?.fields || [])
           .filter((f) => f.required && !filled(values[f.key] ?? f.defaultValue))
           .map((f) => f.label);
-        return missing.length ? `Fill in ${listOf(missing)}.` : "Finish setting up this step.";
+        if (missing.length) return `Fill in ${listOf(missing)}.`;
+        const bad = badRecipients(getAction(config.provider, config.action)?.fields || [], values);
+        return bad.length ? `Fix the email address "${bad[0]}".` : "Finish setting up this step.";
       }
       case "FILTER": return "Choose the field this filter checks.";
       case "AI": return "Write the prompt.";

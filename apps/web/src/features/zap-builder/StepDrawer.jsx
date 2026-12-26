@@ -85,12 +85,12 @@ export function StepDrawer({ builder }) {
   let body;
   if (tab === "test") {
     body = isTrigger ? (
-      <TriggerTest draft={draft} sampleData={sampleData} sampleStatus={builder.sampleStatus} isFetchingSample={builder.isFetchingSample} onFetchSample={builder.fetchSample} />
+      <TriggerTest draft={draft} hasWebhookUrl={Boolean(builder.webhookToken)} sampleData={sampleData} sampleStatus={builder.sampleStatus} isFetchingSample={builder.isFetchingSample} onFetchSample={builder.fetchSample} />
     ) : (
       <StepTest draft={draft} testResult={builder.testResult} isTesting={builder.isTesting} onTest={builder.testStep} />
     );
   } else if (isTrigger) {
-    body = <TriggerSetup draft={draft} updateDraft={updateDraft} setSampleData={setSampleData} />;
+    body = <TriggerSetup draft={draft} updateDraft={updateDraft} setSampleData={setSampleData} webhookToken={builder.webhookToken} isEditing={builder.isEditing} saveFailed={builder.saveState === "error"} />;
   } else if (draft.type === "ACTION") {
     body = <ActionSetup draft={draft} updateDraft={updateDraft} sampleData={sampleData} previousSteps={previousSteps} />;
   } else if (draft.type === "FILTER") {

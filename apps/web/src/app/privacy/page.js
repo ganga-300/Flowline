@@ -7,7 +7,7 @@ export const metadata = {
   description: "What Flowline stores, why, who else is involved, and how to delete it.",
 };
 
-const UPDATED = "19 November 2026";
+const UPDATED = "26 December 2026";
 // Placeholder support address: change it here (and in the Terms page) before launch.
 const CONTACT = "support@flowline.app";
 
@@ -21,9 +21,9 @@ const SECTIONS = [
   {
     title: "What we store",
     list: [
-      "Your account: your email address and a hashed password. We never store the password itself.",
+      "Your account: your email address and a hashed password. We never store the password itself. If you sign in with Google, GitHub or Slack, we store your account id and email address there instead of a password; signing in gives Flowline no access to your data in that app.",
       "Connected accounts: the access tokens GitHub, Google and Slack give Flowline when you connect them, plus the account name or email the provider returns so you can tell accounts apart. Tokens are encrypted in our database with AES-256-GCM.",
-      "Your Flows: their names, triggers, steps and settings.",
+      "Your Flows: their names, triggers, steps and settings, including drafts you haven't published and the last test request sent to a draft's webhook URL.",
       "Run history: for each run, the trigger data that started it and the input and output of every step. For a Gmail trigger this includes the email's sender, recipients, subject, date and text; for Slack, the message text and author; for GitHub, the issue, pull request or commit details.",
       "Alerts about failed runs and connections that need attention.",
     ],
@@ -50,7 +50,7 @@ const SECTIONS = [
       "GitHub, Google and Slack: Flowline calls their APIs with the access you granted, to read the events your triggers watch for and to perform your steps.",
       "Hosting providers: Render (API and background worker), Vercel (website), Neon (database) and Render Key Value (job queue) store and process data on our behalf.",
       "OpenRouter: only when a Flow uses an AI step. The prompt you write, including any data you insert into it, is sent to OpenRouter to generate the response. Flows without an AI step never send anything to OpenRouter.",
-      "An email provider, to deliver password-reset emails and alert emails to your address.",
+      "An email provider, to deliver sign-up confirmation, password-reset and alert emails to your address.",
       "Webhooks and HTTP steps send data to the URLs you enter. What those services do with it is up to them.",
     ],
   },

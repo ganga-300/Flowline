@@ -5,6 +5,7 @@
 // them in {{steps.<ref>.output.*}}; steps loaded for editing keep their database id as dbId.
 // Steps are a tree (Paths, Loop); see stepTree.js for how it maps to the API's flat list.
 import { fromSavedSteps, toPayloadSteps } from "./stepTree.js";
+import { methodHasBody } from "./httpRequest.js";
 
 function stepConfigForApi(s) {
   const config = s.config || {};
@@ -12,6 +13,8 @@ function stepConfigForApi(s) {
     if (config.provider) {
       return { provider: config.provider, action: config.action || "", ...config };
     }
+    const method = config.method || "POST";
+    if (!methodHasBody(method)) return { url: config.url || "", method };
     let parsedBody = config.body;
     if (typeof config.body === "string" && config.body.trim().startsWith("{")) {
       try {
@@ -20,7 +23,7 @@ function stepConfigForApi(s) {
         parsedBody = config.body;
       }
     }
-    return { url: config.url || "", method: config.method || "POST", body: parsedBody || {} };
+    return { url: config.url || "", method, body: parsedBody || {} };
   }
   if (s.type === "AI") return { prompt: config.prompt || "" };
   if (s.type === "FILTER") {

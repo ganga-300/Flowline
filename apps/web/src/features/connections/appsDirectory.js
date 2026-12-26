@@ -4,6 +4,9 @@
 import { triggerProviders } from "../../integrations/triggers.js";
 import { formatterIntegration } from "../../integrations/formatter.js";
 import { mathIntegration } from "../../integrations/math.js";
+import { datesIntegration } from "../../integrations/dates.js";
+import { dataIntegration } from "../../integrations/data.js";
+import { discordIntegration } from "../../integrations/discord.js";
 
 /** One-line purpose per app; falls back to the integration's own description. */
 const PURPOSES = {
@@ -11,8 +14,11 @@ const PURPOSES = {
   slack: "Post messages and react to channel activity",
   github: "Open issues, comment and watch code pushes",
   webhook: "Catch incoming requests or call any URL",
-  formatter: "Clean up text, dates and patterns",
-  math: "Calculate, increment and round numbers",
+  discord: "Post messages to a channel with a webhook URL",
+  formatter: "Clean up, split, shorten and search text",
+  math: "Calculate, round and format numbers",
+  dates: "Work out deadlines and convert time zones",
+  data: "Look up values and read JSON",
 };
 
 /** Tips shown next to the connect button: which account the provider will connect. */
@@ -34,8 +40,11 @@ function builtInApps() {
       triggers: (webhook?.events || []).map(pick),
       actions: [{ id: "http_request", name: "HTTP request", description: "Send a request with your Flow's data to any URL" }],
     },
+    discordIntegration,
     formatterIntegration,
     mathIntegration,
+    datesIntegration,
+    dataIntegration,
   ];
 }
 

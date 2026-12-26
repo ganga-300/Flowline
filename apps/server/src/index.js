@@ -17,6 +17,7 @@ const testStepRouter = require("./routes/testStep");
 const alertsRouter = require("./routes/alerts");
 const optionsRouter = require("./routes/options");
 const runsRouter = require("./routes/runs");
+const draftsRouter = require("./routes/drafts");
 const { notFoundHandler, jsonErrorHandler } = require("./middleware/errors");
 const securityHeaders = require("./middleware/securityHeaders");
 const { trustProxySetting } = require("./lib/ipLimiter");
@@ -30,7 +31,9 @@ app.use(securityHeaders());
 // Only the Flowline frontend(s) in FRONTEND_URL may call the API from a browser.
 // Requests without an Origin (webhooks, curl, health checks) aren't affected.
 const origins = allowedOrigins();
-app.use(cors({ origin: (origin, cb) => cb(null, !origin || origins.includes(origin)) }));
+// maxAge: browsers ask permission (OPTIONS) before calls from another domain; remembering the
+// answer for 2 hours (Chrome's limit) saves a round trip on almost every request.
+app.use(cors({ origin: (origin, cb) => cb(null, !origin || origins.includes(origin)), maxAge: 7200 }));
 app.use(express.json());
 
 app.use("/auth", authRouter);
@@ -41,6 +44,7 @@ app.use("/connections", optionsRouter);
 app.use("/connections", connectionsRouter);
 app.use("/alerts", alertsRouter);
 app.use("/runs", runsRouter);
+app.use("/drafts", draftsRouter);
 
 app.get("/health", (req, res) => res.json({ status: "ok" }));
 

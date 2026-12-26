@@ -35,7 +35,7 @@ duplicate requests to providers after a crash.
 - **Live demo**: one click opens a throwaway account with two working webhook Flows and real
   run history (including a run a Filter stopped), no signup or connected apps needed.
 - **Triggers**
-  - Webhook: a unique URL that starts a run on each `POST`
+  - Webhook: a unique URL that starts a run on each `POST`, `PUT`, `PATCH` or `GET` with a query
   - Gmail: new email (polling)
   - Slack: new message in a channel (polling)
   - GitHub: new issue or new push (polling)
@@ -44,8 +44,12 @@ duplicate requests to providers after a crash.
   - Gmail: send email
   - Slack: send message, send DM
   - GitHub: create issue, add comment
-  - Formatter: capitalize text, format date, extract with regex
-  - Math: calculate
+  - Discord: send channel message (through a channel webhook, no account to connect)
+  - Formatter: capitalize, replace, split, shorten and clean text, default values, find an
+    email/link/number, format date, extract with regex
+  - Math: calculate, percentages, format numbers and money
+  - Date & time: add or subtract time, time between dates, convert time zone
+  - Data: look up a value in a list, read a value from JSON
   - Custom HTTP request (with an SSRF guard)
 - **Run history**: every run and step is recorded with its input, output, error and
   attempt count. Failed runs can be retried in full or from the failed step.
@@ -53,7 +57,10 @@ duplicate requests to providers after a crash.
 - **Connection health**: when GitHub, Gmail or Slack revokes or expires an account's access,
   it's flagged "needs reconnecting" on the Apps page, the dashboard and in the builder, and
   the owner gets an email, instead of the Flow silently never running again.
-- **Accounts**: sign up, log in, forgot/reset password by email, change password, log out
+- **Drafts**: the builder saves as you type; edits to a published Flow go live only when you
+  publish them.
+- **Accounts**: sign up with email (the account is created once the emailed link is opened)
+  or with Google, GitHub or Slack, forgot/reset password by email, change password, log out
   everywhere, email-alert preference, and self-service account deletion.
 - **OAuth connections** for each user. Tokens are encrypted at rest with AES-256-GCM.
 

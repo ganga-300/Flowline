@@ -5,6 +5,7 @@ const router = express.Router();
 const prisma = require("../../prismaClient");
 const requireAuth = require("../../middleware/auth");
 const { allowedOrigins } = require("../../config");
+const { handleSignInCallback } = require("../../lib/signInProviders");
 const { oauthStartAuth, redirectWithError, notConfiguredMessage } = require("../../lib/oauthStart");
 
 /**
@@ -42,6 +43,9 @@ router.get("/start", oauthStartAuth, (req, res) => {
  * Handles GitHub OAuth callback
  */
 router.get("/callback", async (req, res) => {
+  // The same address also finishes "Continue with GitHub" (lib/signInProviders.js).
+  if (await handleSignInCallback(req, res, "github")) return;
+
   const { code, state, error: ghError } = req.query;
   const frontendAppUrl = allowedOrigins()[0]; // first FRONTEND_URL entry
 

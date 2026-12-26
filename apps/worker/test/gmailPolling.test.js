@@ -9,6 +9,9 @@ const assert = require("node:assert/strict");
 const path = require("node:path");
 
 const workerSrc = path.join(__dirname, "../src");
+// Refreshing a token needs these; set here so the tests don't depend on a local .env.
+process.env.GOOGLE_CLIENT_ID = "gid";
+process.env.GOOGLE_CLIENT_SECRET = "gsecret";
 function stubModule(request, exports) {
   const resolved = require.resolve(request, { paths: [workerSrc] });
   require.cache[resolved] = { id: resolved, filename: resolved, loaded: true, exports };

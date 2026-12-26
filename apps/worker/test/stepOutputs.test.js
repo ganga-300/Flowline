@@ -27,6 +27,7 @@ global.fetch = async (url, opts = {}) => {
   if (u.endsWith("/issues/12/comments")) return json(201, { id: 99, html_url: "https://github.com/octo/demo/issues/12#issuecomment-99" });
   if (u.includes("slack.com/api/conversations.open")) return json(200, { ok: true, channel: { id: "D1" } });
   if (u.includes("slack.com/api/chat.postMessage")) return json(200, { ok: true, ts: "1729.0001", channel: body.channel });
+  if (u.startsWith("https://discord.com/api/webhooks/")) return json(200, { id: "d1", channel_id: "dc1" });
   if (u.includes("gmail.googleapis.com")) return json(200, { id: "m1", threadId: "t1" });
   throw new Error(`Unexpected fetch ${u}`);
 };
@@ -51,6 +52,20 @@ const configs = {
   "formatter:format_date": { dateString: "2026-01-02", formatStyle: "iso" },
   "formatter:extract_regex": { text: "Fix BUG-42 now", pattern: "BUG-\\d+" },
   "math:calculate": { operation: "add", valueA: "40", valueB: "2" },
+  "formatter:replace_text": { text: "a-b", find: "-", replaceWith: "+" },
+  "formatter:split_text": { text: "Ada Lovelace", separator: " " },
+  "formatter:shorten_text": { text: "long enough text", maxLength: "5" },
+  "formatter:clean_text": { text: " a  b " },
+  "formatter:default_value": { text: "{{trigger.nope}}", fallback: "there" },
+  "formatter:find_in_text": { text: "mail ada@example.com" },
+  "math:percentage": { value: "100", percent: "18" },
+  "math:format_number": { value: "1234.5", style: "USD" },
+  "dates:add_time": { dateString: "2026-01-02", amount: "7" },
+  "dates:date_difference": { startDate: "2026-01-02", endDate: "2026-01-09" },
+  "dates:convert_timezone": { dateString: "2026-01-02T09:00:00Z", timezone: "Asia/Kolkata" },
+  "data:lookup": { value: "bug", table: "bug = #engineering" },
+  "data:json_value": { json: '{"a":1}', path: "a" },
+  "discord:send_message": { webhookUrl: "https://discord.com/api/webhooks/1/abc", text: "hi" },
 };
 const connFor = { github: "c_gh", slack: "c_sl", gmail: "c_gm" };
 

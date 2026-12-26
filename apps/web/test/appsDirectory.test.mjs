@@ -27,9 +27,10 @@ const byApp = groupConnections([
 ]);
 const ids = (rows) => rows.map((r) => r.app.id);
 
-test("catalog: OAuth apps first, then built-in Webhooks, Formatter and Math", () => {
+test("catalog: OAuth apps first, then the ones that need no account", () => {
   assert.deepEqual(apps.map((a) => [a.id, a.kind]), [
-    ["slack", "oauth"], ["gmail", "oauth"], ["webhook", "builtin"], ["formatter", "builtin"], ["math", "builtin"],
+    ["slack", "oauth"], ["gmail", "oauth"], ["webhook", "builtin"], ["discord", "builtin"],
+    ["formatter", "builtin"], ["math", "builtin"], ["dates", "builtin"], ["data", "builtin"],
   ]);
   const webhook = apps.find((a) => a.id === "webhook");
   assert.equal(webhook.triggers[0].name, "Catch Webhook Event");
@@ -62,12 +63,12 @@ test("status filter: built-in apps only appear under All", () => {
   assert.deepEqual(ids(filterApps(apps, { status: "not_connected" }, byApp)), ["gmail"]);
   assert.deepEqual(ids(filterApps(apps, { status: "not_connected", query: "slack" }, byApp)), []);
   assert.equal(appStatus(apps[2], byApp), "builtin");
-  assert.deepEqual(statusCounts(apps, byApp), { all: 5, connected: 1, not_connected: 1 });
+  assert.deepEqual(statusCounts(apps, byApp), { all: 8, connected: 1, not_connected: 1 });
 });
 
 test("labels: connected count, GitHub @login, Flow usage", () => {
   assert.equal(capabilitySummary(apps[0]), "1 trigger · 2 actions");
-  assert.equal(capabilitySummary(apps.find((a) => a.id === "math")), "1 action");
+  assert.equal(capabilitySummary(apps.find((a) => a.id === "math")), "3 actions");
   assert.equal(connectedLabel(1), "Connected · 1 account");
   assert.equal(connectedLabel(3), "Connected · 3 accounts");
   assert.equal(accountLabel("github", { email: "octocat" }), "@octocat");

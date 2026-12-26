@@ -3,7 +3,7 @@
 import { useState, useEffect } from "react";
 import { Search, Star } from "lucide-react";
 import { authFetch } from "@/lib/api";
-import { startOAuth } from "@/lib/oauth";
+import { connectInNewTab } from "@/lib/connectTab";
 import { Button, Input, Tabs } from "@/components/ui";
 import { cn } from "@/lib/cn";
 
@@ -146,7 +146,7 @@ export function GitHubRepoSelector({ connectionId, value, onChange, onSampleData
       {mode === "my_repos" && !hasConnection && (
         <div className="flex items-center justify-between gap-3 rounded-control border border-dashed border-line-strong p-3 text-sm text-ink-muted">
           <span>No GitHub account connected.</span>
-          <Button size="sm" variant="outline" onClick={() => startOAuth("github")}>Connect GitHub</Button>
+          <Button size="sm" variant="outline" onClick={() => connectInNewTab("github")}>Connect GitHub</Button>
         </div>
       )}
 

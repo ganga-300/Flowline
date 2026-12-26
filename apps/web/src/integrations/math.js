@@ -1,7 +1,7 @@
 export const mathIntegration = {
   id: "math",
   name: "Math by Flowline",
-  description: "Perform basic mathematical calculations, increments, or rounding",
+  description: "Calculate, round, work out percentages and format numbers",
   icon: "math",
   authType: "none",
   actions: [
@@ -37,6 +37,69 @@ export const mathIntegration = {
           type: "pill_input",
           required: true,
           placeholder: "e.g. {{trigger.tax}} or 2",
+        },
+      ],
+    },
+    {
+      id: "percentage",
+      name: "Work Out a Percentage",
+      description: "A percentage of a number, and the number with it added or taken off",
+      fields: [
+        {
+          key: "value",
+          label: "Number",
+          type: "pill_input",
+          required: true,
+          placeholder: "e.g. {{trigger.amount}}",
+        },
+        {
+          key: "percent",
+          label: "Percent",
+          type: "pill_input",
+          required: true,
+          placeholder: "e.g. 18",
+        },
+      ],
+    },
+    {
+      id: "format_number",
+      name: "Format a Number",
+      description: "Write a number as money, a percentage or with separators",
+      fields: [
+        {
+          key: "value",
+          label: "Number",
+          type: "pill_input",
+          required: true,
+          placeholder: "e.g. {{trigger.amount}}",
+        },
+        {
+          key: "style",
+          label: "Format",
+          type: "dropdown",
+          required: true,
+          options: [
+            { label: "Plain number (1,234.50)", value: "decimal" },
+            { label: "Percent (12.50%)", value: "percent" },
+            { label: "US dollars ($1,234.50)", value: "USD" },
+            { label: "Euros (€1,234.50)", value: "EUR" },
+            { label: "Pounds (£1,234.50)", value: "GBP" },
+            { label: "Rupees (₹1,234.50)", value: "INR" },
+          ],
+          defaultValue: "decimal",
+        },
+        {
+          key: "decimals",
+          label: "Decimal Places",
+          type: "dropdown",
+          required: true,
+          options: [
+            { label: "0", value: "0" },
+            { label: "1", value: "1" },
+            { label: "2", value: "2" },
+            { label: "3", value: "3" },
+          ],
+          defaultValue: "2",
         },
       ],
     },

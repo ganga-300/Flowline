@@ -45,7 +45,9 @@ Environment variables (see `.env.example` for all of them):
 | `JWT_SECRET` | long random string |
 | `TOKEN_ENCRYPTION_KEY` | `node -e "console.log(require('crypto').randomBytes(32).toString('base64'))"` (keep a copy; losing it means reconnecting apps) |
 | `FRONTEND_URL` | your Vercel URL, e.g. `https://flowline.vercel.app` (comma-separate more origins) |
-| `GITHUB_CLIENT_ID` / `_SECRET` | from your GitHub OAuth app |
+| `RESEND_API_KEY` | from resend.com. **Required for email sign-up**: accounts are created by an emailed link, so without it only Google, GitHub and Slack sign-in work |
+| `EMAIL_FROM` | e.g. `Flowline <hello@your-domain.com>`, on a domain verified in Resend (the default test sender only delivers to your own address) |
+| `GITHUB_CLIENT_ID` / `_SECRET` | from your GitHub OAuth app (also used for "Continue with GitHub"; the same goes for Google and Slack) |
 | `GITHUB_REDIRECT_URI` | `https://<render-service>.onrender.com/connections/github/callback` |
 | `GOOGLE_CLIENT_ID` / `_SECRET` | from Google Cloud |
 | `GOOGLE_REDIRECT_URI` | `https://<render-service>.onrender.com/connections/gmail/callback` |

@@ -144,3 +144,15 @@ test("getting-started checklist is ticked from real data", () => {
   assert.equal(items[0].href, "/connections");
   assert.equal(items[1].href, "/flows/new");
 });
+
+test("landing page preview: every template shows real events, and example data for every variable", async () => {
+  const { templatePreview } = await import("../src/features/templates/templatePreview.js");
+  for (const t of TEMPLATES) {
+    const { trigger, steps } = templatePreview(t);
+    assert.ok(trigger.title, `${t.id}: trigger name`);
+    assert.ok(steps.length > 0);
+    for (const part of steps.flatMap((s) => s.fields).flatMap((f) => f.parts)) {
+      assert.ok(!part.isData || !/^(trigger|steps)\./.test(part.text), `${t.id}: no example for ${part.text}`);
+    }
+  }
+});
